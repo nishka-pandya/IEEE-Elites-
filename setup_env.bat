@@ -44,7 +44,7 @@ echo [3/4] Upgrading pip ...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip --quiet
 
 echo.
-echo [4/4] Installing requirements (anthropic, pygame-ce) ...
+echo [4/4] Installing requirements (anthropic, fastapi, uvicorn, websockets) ...
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 (
     echo     Package install failed - see the error above.
@@ -59,11 +59,11 @@ echo.
 echo  Every time you open a new terminal in this folder:
 echo      .venv\Scripts\activate
 echo      set ANTHROPIC_API_KEY=sk-ant-...
-echo      python red_light_green_light.py --agents agents.json --players 8
+echo      python launch.py --roster agents.json --tournament spartan
 echo.
 echo  Or skip activation and use run.bat:
-echo      run.bat red_light_green_light.py --agents agents.json --players 8
+echo      run.bat launch.py --roster agents.json --tournament spartan
 echo  Free test without the API:
-echo      run.bat red_light_green_light.py --mock
+echo      run.bat launch.py --tournament test --mock
 echo ============================================================
 pause

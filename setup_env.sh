@@ -15,4 +15,4 @@ echo "Using $($PY --version)"
 echo
 echo "Done. Next time:  source .venv/bin/activate"
 echo "                  export ANTHROPIC_API_KEY=sk-ant-..."
-echo "                  python red_light_green_light.py --agents agents.json --players 8"
+echo "                  python launch.py --roster agents.json --tournament spartan"

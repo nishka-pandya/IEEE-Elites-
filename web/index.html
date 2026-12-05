@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agentic Squid Game</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="app">
+    <header id="top">
+      <div class="brand">
+        <div class="shapes"><span class="circle"></span><span class="triangle"></span><span class="square"></span></div>
+        <div>
+          <h1 id="title">LOBBY</h1>
+          <div id="banner">Connecting…</div>
+          <div id="sub"></div>
+        </div>
+      </div>
+      <ol id="phases"></ol>
+      <div class="right">
+        <div class="pot-label">PRIZE POT</div>
+        <div id="pot">₩0</div>
+        <div id="conn" class="conn off">● offline</div>
+      </div>
+    </header>
+
+    <main>
+      <section id="stage">
+        <canvas id="board" width="880" height="620"></canvas>
+        <div id="traits" class="overlay" hidden>
+          <div class="overlay-head"><span>PERSONALITIES</span><button data-close>✕ <kbd>T</kbd></button></div>
+          <table id="traits-table"></table>
+          <p class="hint">Frozen when the tournament started. 0–3 low · 4–6 medium · 7–10 high.</p>
+        </div>
+      </section>
+
+      <aside id="feed-panel">
+        <div class="feed-head">
+          <span>LIVE FEED</span>
+          <div class="toggles">
+            <button id="t-reason" class="on" title="Confessionals (R)">🎥 <kbd>R</kbd></button>
+            <button id="t-private" class="on" title="Private channels: team chat, bribes, DMs, mingles (P)">🔒 <kbd>P</kbd></button>
+            <button id="t-traits" title="Personality table (T)">☰ <kbd>T</kbd></button>
+          </div>
+        </div>
+        <div id="feed"></div>
+        <button id="jump" hidden>↓ new events</button>
+      </aside>
+    </main>
+
+    <footer id="roster"></footer>
+  </div>
+  <script src="/static/views.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

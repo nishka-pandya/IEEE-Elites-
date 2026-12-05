@@ -1,3 +1,4 @@
+import inspect
 import json
 from typing import Callable
 from movement import move_agent
@@ -22,10 +23,11 @@ def validate_actions(actions: list[dict], max_actions: int = 2) -> list[dict]:
     return cleaned
 
 
-def execute_round(
+async def execute_round(  # ASYNC: tools like mingle wait for other agents' replies over the network
     world: dict,
     agent_actions: dict[str, list[dict]],
     tool_registry: dict[str, Callable] | None = None,
+    on_event: Callable | None = None,  # ASYNC: optional, called after every action (live UI updates)
 ) -> list[dict]:
     """
     Oversees one full round:
@@ -50,6 +52,8 @@ def execute_round(
                 result = move_agent(world, agent_id, args.get("direction", "stay"))
             elif tool_name in tool_registry:
                 result = tool_registry[tool_name](world, agent_id, **args)
+                if inspect.isawaitable(result):  # ASYNC
+                    result = await result
             else:
                 result = {"success": False, "error": f"Unknown tool '{tool_name}'"}
 
@@ -63,6 +67,10 @@ def execute_round(
             }
             world["log"].append(event)
             round_events.append(event)
+            if on_event is not None:  # ASYNC
+                maybe = on_event(event)
+                if inspect.isawaitable(maybe):
+                    await maybe
 
     return round_events
 

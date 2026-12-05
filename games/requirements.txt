@@ -1,0 +1,4 @@
+anthropic>=0.40
+# pygame-ce = maintained drop-in replacement for pygame (code still does `import pygame`).
+# It has ready-made Windows/Mac/Linux builds for new Python versions (3.14, 3.15), where classic pygame fails to install.
+pygame-ce>=2.5.8

@@ -1,0 +1,13 @@
+{
+  "_help": "4 Strategists vs 4 Saints. 'team' sets the Tug of War side: triangle or circle (or 1 / 2). Remove 'team' to let the game shuffle that agent onto a side. The highest-leadership player on each side is captain. Other games ignore 'team'.",
+  "agents": [
+    {"name": "Strategist Alpha", "number": 218, "team": "triangle", "traits": {"kindness": 3, "foresight": 10, "confidence": 7, "leadership": 9, "trust": 3, "friendly": 5, "sarcasm": 3, "openness": 2}},
+    {"name": "Strategist Bravo", "number": 219, "team": "triangle", "traits": {"kindness": 2, "foresight": 9,  "confidence": 8, "leadership": 7, "trust": 2, "friendly": 4, "sarcasm": 4, "openness": 1}},
+    {"name": "Strategist Charlie", "number": 220, "team": "triangle", "traits": {"kindness": 3, "foresight": 10, "confidence": 6, "leadership": 8, "trust": 3, "friendly": 6, "sarcasm": 2, "openness": 3}},
+    {"name": "Strategist Delta", "number": 221, "team": "triangle", "traits": {"kindness": 4, "foresight": 9,  "confidence": 7, "leadership": 6, "trust": 4, "friendly": 5, "sarcasm": 3, "openness": 2}},
+    {"name": "Saint Alpha",   "number": 456, "team": "circle", "traits": {"kindness": 10, "foresight": 4, "confidence": 5, "leadership": 7, "trust": 9,  "friendly": 10, "sarcasm": 0, "openness": 9}},
+    {"name": "Saint Bravo",   "number": 457, "team": "circle", "traits": {"kindness": 10, "foresight": 5, "confidence": 4, "leadership": 5, "trust": 10, "friendly": 9,  "sarcasm": 0, "openness": 10}},
+    {"name": "Saint Charlie", "number": 458, "team": "circle", "traits": {"kindness": 9,  "foresight": 4, "confidence": 5, "leadership": 6, "trust": 9,  "friendly": 10, "sarcasm": 1, "openness": 9}},
+    {"name": "Saint Delta",   "number": 459, "team": "circle", "traits": {"kindness": 10, "foresight": 3, "confidence": 6, "leadership": 4, "trust": 8,  "friendly": 10, "sarcasm": 0, "openness": 8}}
+  ]
+}

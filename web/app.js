@@ -2,10 +2,79 @@
 "use strict";
 
 const S = { header: {}, view: { type: "lobby" }, roster: {}, rosterList: [], phases: [], seq: 0, lastPhase: null };
+const RP = { frames: [], idx: 0, playing: false, timer: null, speed: 1, active: false };
 const $ = id => document.getElementById(id);
 const canvas = $("board"), g = canvas.getContext("2d");
 const feedEl = $("feed");
 let stick = true;           // auto-scroll the feed unless the user scrolled up
+
+function applyFrame(msg) {
+  switch (msg.type) {
+    case "event": addEvent(msg.event); break;
+    case "view": S.view = msg.view; break;
+    case "header": setHeader(msg.header); break;
+    case "roster": setRoster(msg.roster); break;
+    case "phases": setPhases(msg.phases); break;
+  }
+}
+
+function updateReplayUI() {
+  const sl = $("rp-slider");
+  if (!sl) return;
+  sl.max = Math.max(0, RP.frames.length - 1);
+  sl.value = RP.idx;
+  $("rp-pos").textContent = `${RP.frames.length ? RP.idx + 1 : 0} / ${RP.frames.length}`;
+  $("rp-play").textContent = RP.playing ? "⏸ Pause" : "▶ Replay";
+  $("rp-live").hidden = !RP.active;
+}
+
+function seekReplay(targetIdx) {
+  if (!RP.frames.length) return;
+  RP.active = true;
+  targetIdx = Math.max(0, Math.min(RP.frames.length - 1, targetIdx));
+  feedEl.innerHTML = ""; S.seq = 0; S.lastPhase = null;
+  for (let i = 0; i <= targetIdx; i++) applyFrame(RP.frames[i]);
+  RP.idx = targetIdx;
+  scrollFeed(true);
+  updateReplayUI();
+}
+
+function stopReplayTimer() {
+  RP.playing = false;
+  if (RP.timer) { clearInterval(RP.timer); RP.timer = null; }
+  updateReplayUI();
+}
+
+function startReplay() {
+  if (!RP.frames.length) return;
+  if (RP.idx >= RP.frames.length - 1) seekReplay(0);
+  RP.active = true;
+  RP.playing = true;
+  updateReplayUI();
+  RP.timer = setInterval(() => {
+    if (RP.idx >= RP.frames.length - 1) { stopReplayTimer(); return; }
+    RP.idx++;
+    applyFrame(RP.frames[RP.idx]);
+    scrollFeed(true);
+    updateReplayUI();
+  }, Math.max(60, 420 / RP.speed));
+}
+
+$("rp-play").onclick = () => RP.playing ? stopReplayTimer() : startReplay();
+$("rp-prev").onclick = () => { stopReplayTimer(); seekReplay(RP.idx - 1); };
+$("rp-next").onclick = () => { stopReplayTimer(); seekReplay(RP.idx + 1); };
+$("rp-slider").oninput = e => { stopReplayTimer(); seekReplay(Number(e.target.value)); };
+$("rp-speed").onclick = () => {
+  RP.speed = RP.speed === 1 ? 2 : RP.speed === 2 ? 4 : 1;
+  $("rp-speed").textContent = `${RP.speed}x`;
+  if (RP.playing) { stopReplayTimer(); startReplay(); }
+};
+$("rp-live").onclick = () => {
+  stopReplayTimer();
+  seekReplay(RP.frames.length - 1);
+  RP.active = false;
+  updateReplayUI();
+};
 
 // ------------------------------------------------------------------ websocket
 function connect() {
@@ -17,7 +86,7 @@ function connect() {
 function setConn(on) { const c = $("conn"); c.className = `conn ${on ? "on" : "off"}`; c.textContent = on ? "● live" : "● reconnecting…"; }
 
 function handle(msg) {
-  switch (msg.type) {
+  /* switch (msg.type) {
     case "snapshot":
       feedEl.innerHTML = ""; S.seq = 0; S.lastPhase = null;
       setRoster(msg.roster); setHeader(msg.header); setPhases(msg.phases); S.view = msg.view;
@@ -27,7 +96,23 @@ function handle(msg) {
     case "header": setHeader(msg.header); break;
     case "roster": setRoster(msg.roster); break;
     case "phases": setPhases(msg.phases); break;
+  } */
+  if (msg.type === "snapshot") {
+    RP.frames = msg.frames || [];
+    RP.idx = Math.max(0, RP.frames.length - 1);
+    RP.active = false;
+    feedEl.innerHTML = ""; S.seq = 0; S.lastPhase = null;
+    setRoster(msg.roster); setHeader(msg.header); setPhases(msg.phases); S.view = msg.view;
+    msg.feed.forEach(addEvent); scrollFeed(true);
+    updateReplayUI();
+    return;
   }
+  RP.frames.push(msg);
+  if (!RP.active) {
+    RP.idx = RP.frames.length - 1;
+    applyFrame(msg);
+  }
+  updateReplayUI();
 }
 
 // ------------------------------------------------------------------ header / phases / roster

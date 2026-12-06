@@ -90,7 +90,16 @@ def main():
     p.add_argument("--no-browser", action="store_true")
     args, server_extra = p.parse_known_args()
 
-    if not args.mock and not os.environ.get("ANTHROPIC_API_KEY"):
+    state_file = os.path.join(ROOT, "tournaments", args.tournament, "state.json")
+    is_finished = False
+    if os.path.exists(state_file):
+        try:
+            with open(state_file, encoding="utf-8") as f:
+                is_finished = json.load(f).get("next_phase", 0) >= 5
+        except Exception:
+            pass
+
+    if not args.mock and not is_finished and not os.environ.get("ANTHROPIC_API_KEY"):
         raise SystemExit("ANTHROPIC_API_KEY is not set. Set it first, or add --mock for a free test run.\n"
                          "  Windows:     set ANTHROPIC_API_KEY=sk-ant-...\n"
                          "  PowerShell:  $env:ANTHROPIC_API_KEY=\"sk-ant-...\"\n"

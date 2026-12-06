@@ -122,9 +122,9 @@ class AgentHub:
 
 
 class Spectators:
-    """Browsers watching the game. Keeps the latest view + feed so late joiners catch up."""
+    """Browsers watching the game. Keeps the latest view + feed + replay frames."""
 
-    def __init__(self, recorder=None, feed_keep: int = 600):
+    def __init__(self, recorder=None, feed_keep: int = 2000):
         self.clients: set[_Conn] = set()
         self.feed: list[dict] = []
         self.feed_keep = feed_keep
@@ -134,6 +134,32 @@ class Spectators:
         self.phases: list[dict] = []
         self.recorder = recorder
         self.seq = 0
+        self.frames: list[dict] =[]
+        self._load_saved_frames()
+
+    def _load_saved_frames(self):
+        if not self.recorder or not getattr(self.recorder, "events_path", None):
+            return
+        import os
+        if not os.path.exists(self.recorder.events_path):
+            return
+        try: 
+            with open(self.recorder.events_path, encoding="utf-8") as f:
+                for line in f:
+                    obj = json.loads(line)
+                    if obj.get("_frame"):
+                        self.frames.append(obj)
+                    elif "seq" in obj:
+                        self.feed.append(obj)
+                        self.frames.append({"_frame": True, "type": "event", "event": obj})
+        except Exception:
+            pass
+
+    def _record_frame(self, msg: dict):
+        frame = {"_frame": True, **msg}
+        self.frames.append(frame)
+        if self.recorder:
+            self.recorder.log_event(frame)
 
     async def handle(self, ws: WebSocket):
         await ws.accept()
@@ -141,7 +167,7 @@ class Spectators:
         self.clients.add(conn)
         try:
             await conn.send({"type": "snapshot", "header": self.header, "view": self.view, "roster": self.roster,
-                             "phases": self.phases, "feed": self.feed[-self.feed_keep:]})
+                             "phases": self.phases, "feed": self.feed[-self.feed_keep:], "frames": self.frames})
             while True:
                 await ws.receive_text()       # spectators don't send anything we need
         except (WebSocketDisconnect, RuntimeError):
@@ -170,7 +196,9 @@ class Spectators:
             del self.feed[:-self.feed_keep]
         if self.recorder:
             self.recorder.log_event(e)
-        self._broadcast({"type": "event", "event": e})
+        msg = {"type": "event", "event": e}
+        self.frames.append({"_frame": True, **msg})
+        self._broadcast(msg)
         who_s = f"{who.short} " if hasattr(who, "short") else ""
         tag = f"[{channel}] " if channel != "public" else ""
         if kind != "reason":
@@ -178,16 +206,24 @@ class Spectators:
 
     def set_view(self, view: dict):
         self.view = view
-        self._broadcast({"type": "view", "view": view})
+        msg = {"type": "view", "view": view}
+        self._record_frame(msg)
+        self._broadcast(msg)
 
     def set_header(self, **kw):
         self.header.update(kw)
-        self._broadcast({"type": "header", "header": self.header})
+        msg = {"type": "header", "header": dict(self.header)}
+        self._record_frame(msg)
+        self._broadcast(msg)
 
     def set_roster(self, roster: list[dict]):
         self.roster = roster
-        self._broadcast({"type": "roster", "roster": roster})
+        msg = {"type": "roster", "roster": roster}
+        self._record_frame(msg)
+        self._broadcast(msg)
 
     def set_phases(self, phases: list[dict]):
         self.phases = phases
-        self._broadcast({"type": "phases", "phases": phases})
+        msg = {"type": "phases", "phases": phases}
+        self._record_frame(msg)
+        self._broadcast(msg)

@@ -10,21 +10,21 @@ DIRECTIONS = {
 
 
 def get_valid_moves(world: dict, agent_id: str) -> list[str]:
-    """Returns unblocked directions ('up', 'down', 'left', 'right', 'stay')."""
+    """Returns unblocked directions ('up', 'down', 'left', 'right', 'stay'). Only walls block movement. """
     agent = world["agents"][agent_id]
     ax, ay = agent["pos"]
-    occupied = {
-        other["pos"]
-        for oid, other in world["agents"].items()
-        if oid != agent_id and other.get("pos") is not None
-    }
+    # occupied = {
+    #     other["pos"]
+    #     for oid, other in world["agents"].items()
+    #     if oid != agent_id and other.get("pos") is not None
+    # }
 
     valid = ["stay"]
     for direction, (dx, dy) in DIRECTIONS.items():
         if direction == "stay":
             continue
         nx, ny = ax + dx, ay + dy
-        if get_room(world, (nx, ny)) != "wall" and (nx, ny) not in occupied:
+        if get_room(world, (nx, ny)) != "wall": # and (nx, ny) not in occupied
             valid.append(direction)
     return valid
 

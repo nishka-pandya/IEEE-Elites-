@@ -37,8 +37,11 @@ HOMEROOM_SUFFIX = (
     "reply into the tool's fields. In the `confessional` field, say one or two short in-character lines to the "
     "show's confession camera (other players never see it)."
 )
-REVEAL_SUFFIX = ("\n- POST-PHASE REVEAL: when this homeroom ends, a record of everyone's actions, including private "
-                 "chats and alliance proposals, is published to all players. Your reputation follows you.")
+# REVEAL_SUFFIX = ("\n- POST-PHASE REVEAL: when this homeroom ends, a record of everyone's actions, including private "
+#                 "chats and alliance proposals, is published to all players. Your reputation follows you.")
+
+REVEAL_SUFFIX = ("\n- PRIVACY: Private chats, who proposed or accepted alliances, and personal marks are NEVER published "
+                 "to uninvolved players. Only objective actions, current group rosters, and your own conversations are known.")
 
 KIND_TOOLS = {
     "actions": ("choose_actions", {
@@ -89,17 +92,22 @@ async def play(ctx: Ctx, players: list, label: str, rounds: int = 5) -> list[str
     world = map_grid.init_world(seed=rng.randrange(1_000_000), previous_log={"groups": groups})
     world["max_rounds"] = rounds
     world["next_group_id"] = 1 + max([int(g[1:]) for g in groups if g[1:].isdigit()] or [0])
-    history = ctx.records.history_text()
+    # history = ctx.records.history_text()
     world["past_summaries"] = {}
     for a in players:
+        if not hasattr(a, "initial_traits"):
+            a.initial_traits = dict(a.traits)
         sliders = {t: a.traits[t] / 10 for t in PERSONALITY_TRAITS}
         comm = {t: a.traits[t] / 10 for t in COMM_TRAITS}
         rec = personality.make_agent(a.id, a.nickname, sliders, comm)
         rec["marks"] = json.loads(json.dumps(a.marks))            # private memory carries over
         rec["mingle_log"] = json.loads(json.dumps(a.mingle_log))
         world["agents"][a.id] = rec
+        agent_hist = ctx.records.history_text(a.id)
         notes = ("\n\nYour private notes:\n" + "\n".join(a.notes[-10:])) if a.notes else ""
-        world["past_summaries"][a.id] = (("Tournament record so far (every player has read it):\n" + history) if history
+        # world["past_summaries"][a.id] = (("Tournament record so far (every player has read it):\n" + history) if history
+        #                                  else "") + notes
+        world["past_summaries"][a.id] = (("Your known record so far (public outcomes + your own private interactions):\n" + agent_hist) if agent_hist
                                          else "") + notes
     _extend_spawns(world, len(players))
 
@@ -190,6 +198,7 @@ async def play(ctx: Ctx, players: list, label: str, rounds: int = 5) -> list[str
 
     # ---------------------------------------------------------------- record helpers
     rec_lines = []
+    private_by_agent = {aid: [] for aid in ids}
 
     def describe(event):
         a = ids[event["actor"]]
@@ -235,14 +244,30 @@ async def play(ctx: Ctx, players: list, label: str, rounds: int = 5) -> list[str
             if tool == "respond_to_alliance" and ok and res.get("group_id"):
                 g = world["groups"].get(res["group_id"])
                 if g:
-                    ui.event("system", f"Group {g['id']} now: {', '.join(ids[m].short for m in g['members'] if m in ids)}", color="#f5c846")
+                    roster_msg = f"Group {g['id']} members: {', '.join(ids[m].short for m in g['members'] if m in ids)}"
+                    ui.event("system", roster_msg, color="#f5c846")
+                    rec_lines.append(f"  [Public Roster] {roster_msg}")
         elif tool == "leave_group" and ok:
             ui.event("system", f"{a.name} left group {event['args'].get('group_id')}.", color="#f5c846")
-        if tool != "mark_agent":                      # private marks never go into the record
+            rec_lines.append(f"  [Public Roster] {a.short} is no longer in group {event['args'].get('group_id')}.")
+
+        tgt_id = event["args"].get("target_id")
+        if tool in ("mingle", "propose_alliance", "respond_to_alliance", "invite_to_group", "leave_group"):
             line = f"  {a.short}: {d}"
-            if tool == "mingle" and ok and ctx.reveal:
+            if tool == "mingle" and ok:
                 line += " | " + " / ".join(f"{ids[t['speaker']].short}: \"{clip(t['text'], 90)}\"" for t in res.get("transcript", []) if t["speaker"] in ids)
-            rec_lines.append(line)
+            private_by_agent[a.id].append(line)
+            if tgt_id in private_by_agent:
+                private_by_agent[tgt_id].append(line)
+            if tool == "respond_to_alliance" and ok and res.get("proposal_id"):
+                prop = world.get("proposals", {}).get(res["proposal_id"], {})
+                if prop.get("from") in private_by_agent:
+                    private_by_agent[prop["from"]].append(line)
+        elif tool == "mark_agent" and ok:
+            t = ids.get(tgt_id)
+            private_by_agent[a.id].append(f"  [Your Guess] Marked {t.short if t else '?'} as {event['args'].get('stance')}: {event['args'].get('reason', '')}")
+        elif tool == 'move':
+            rec_lines.append(f"  {a.short}: {d}")
         push_view()
         await ctx.wait(0.25)
 
@@ -256,20 +281,48 @@ async def play(ctx: Ctx, players: list, label: str, rounds: int = 5) -> list[str
     rng.shuffle(order)
     declarations, commits = {}, {}
     world["declarations"] = declarations
+    
+    # Waiting Room Huddle: existing allies coordinate spawn spots privately first
+    huddle_notes = {aid: [] for aid in ids}
+    for g in groups.values():
+        g_members = [m for m in g["members"] if m in ids]
+        if len(g_members) >= 2:
+            for mid in g_members:
+                msg_out = await ctx.ask(
+                    ids[mid], "", f"Waiting Room Huddle with your group ({', '.join(ids[m].short for m in g_members)}). "
+                    f"Available spawn spots: {list(world['spawn_spots'].keys())}. Tell your allies which spot you intend to pick (or say you are going solo).",
+                    "say", KIND_TOOLS["mingle"][1], {"message": "Let's coordinate spawns."},
+                    mock={"message": f"I'm thinking spot #{rng.choice(list(world['spawn_spots']))}."},
+                    kind="homeroom huddle", system=HOMEROOM_SUFFIX
+                )
+                txt = clip(msg_out.get("message", ""), 120)
+                if txt:
+                    ui.event("chat", f"[Huddle] {txt}", who=ids[mid], channel="alliance", private=True)
+                    for ally in g_members:
+                        huddle_notes[ally].append(f"  [Alliance Huddle] {ids[mid].short}: \"{txt}\"")
+                        private_by_agent[ally].append(f"  [Alliance Huddle] {ids[mid].short}: \"{txt}\"")
+
     for aid in order:
+        if huddle_notes[aid]:
+            world["past_summaries"][aid] += "\n\nRecent Alliance Huddle:\n" + "\n".join(huddle_notes[aid])
         declared, actual = await personality.choose_spawn(world, aid)
         declarations[aid], commits[aid] = declared, actual
         ui.event("chat", f"announces spawn spot #{declared}", who=ids[aid])
+
     spawn_events = map_grid.resolve_spawns(world, declarations, commits)
     spawn_lines = []
     for e in spawn_events:
         a = ids[e["actor"]]
-        lied = declarations[a.id] != commits[a.id]
+        my_group = social_tools._find_group(world, a.id)
+        allies = [m for m in (my_group["members"] if my_group else []) if m != a.id and m in ids]
+        lied = (declarations[a.id] != commits[a.id]) and len(allies) > 0
         bumped = commits[a.id] != e["actual_spot"]
-        note = (" (LIED about the spot)" if lied else "") + (" (moved off a taken spot)" if bumped else "")
+        note = (f" (BETRAYED allies {', '.join(ids[x].short for x in allies)} on spawn spot!)" if lied else "") + (" (moved off a taken spot)" if bumped else "")
         spawn_lines.append(f"  {a.short}: declared #{e['declared_spot']}, spawned at #{e['actual_spot']} ({e['room']}){note}")
         if lied:
-            ui.event("system", f"{a.name} said spot #{declarations[a.id]} but went to #{commits[a.id]}.", color="#ed1b76")
+            ui.event("system", f"{a.name} betrayed {', '.join(ids[x].short for x in allies)}: promised #{declarations[a.id]} but went to #{commits[a.id]}.", color="#ed1b76")
+            for ally in allies:
+                private_by_agent[ally].append(f"  [BETRAYAL] {a.short} promised spawn #{declarations[a.id]} before homeroom, then secretly spawned at #{commits[a.id]}!")
     push_view()
     await ctx.wait(1.0)
 
@@ -288,11 +341,59 @@ async def play(ctx: Ctx, players: list, label: str, rounds: int = 5) -> list[str
         await ctx.wait(0.8)
     social_tools.expire_proposals(world)
 
-    # ---------------------------------------------------------------- carry memory forward
+    ### # ---------------------------------------------------------------- carry memory forward
+    # for a in players:
+    #     r = world["agents"][a.id]
+    #     a.marks = json.loads(json.dumps(r.get("marks", {}), default=str))
+    #     a.mingle_log = json.loads(json.dumps(r.get("mingle_log", []), default=str))
+    # ctx.groups = json.loads(json.dumps(world.get("groups", {}), default=str))
+    
+    # ---------------------------------------------------------------- unbiased self-reflection (agent decides own slider shifts)
+    reflect_schema = {
+        "type": "object",
+        "properties": {
+            "shifts": {
+                "type": "object",
+                "description": "Optional dict of 0-2 trait names mapped to -1 or +1 based on your experience. Leave {} to stay true to yourself.",
+                "additionalProperties": {"type": "integer", "enum": [-1, 1]},
+            },
+            "reason": {"type": "string", "description": "Why your outlook shifted or stayed unchanged"},
+        },
+        "required": ["shifts", "reason"],
+    }
     for a in players:
         r = world["agents"][a.id]
         a.marks = json.loads(json.dumps(r.get("marks", {}), default=str))
         a.mingle_log = json.loads(json.dumps(r.get("mingle_log", []), default=str))
+
+        my_events = "\n".join(private_by_agent.get(a.id, [])[-12:]) or "  (quiet homeroom)"
+        refl = await ctx.ask(
+            a, "",
+            f"{label} just ended. Your current 0-10 sliders: {a.traits}.\n"
+            f"What you personally experienced:\n{my_events}\n\n"
+            "Did your experiences shift how you act or communicate, or did you stay true to yourself? "
+            "You may return {} for no change, or adjust at most 2 traits by -1 or +1.",
+            "reflect_traits", reflect_schema, {"shifts": {}, "reason": "Stayed true to myself."},
+            mock={"shifts": {}, "reason": "No change."}, kind="homeroom reflect", system=HOMEROOM_SUFFIX,
+        )
+        applied = []
+        for t, delta in list((refl.get("shifts") or {}).items())[:2]:
+            if t in a.traits and delta in (-1, 1):
+                old_v = a.traits[t]
+                new_v = max(0, min(10, old_v + delta))
+                if new_v != old_v:
+                    a.traits[t] = new_v
+                    applied.append(f"{t}: {old_v}->{new_v}")
+        if applied:
+            shift_txt = f"Trait shift ({', '.join(applied)}): {clip(refl.get('reason', ''), 90)}"
+            private_by_agent[a.id].append(f"  [Self-Reflection] {shift_txt}")
+            ui.event("system", f"{a.short} {shift_txt}", color="#38bdf8")
+
+        if private_by_agent.get(a.id):
+            ctx.records.log_private_note(a.id, f"--- {label} ---")
+            for ln in private_by_agent[a.id]:
+                ctx.records.log_private_note(a.id, ln)
+
     ctx.groups = json.loads(json.dumps(world.get("groups", {}), default=str))
     problems = world.get("llm_problems", [])
     final_groups = list(world.get("groups", {}).values())
@@ -304,7 +405,7 @@ async def play(ctx: Ctx, players: list, label: str, rounds: int = 5) -> list[str
     # ---------------------------------------------------------------- record
     out = [f"{len(players)} players, {rounds} rounds. Map: Lounge (open, crowded) and Kitchen (small, quiet).",
            "SPAWN (declared publicly vs where they really went):"] + spawn_lines
-    out.append("ROUND BY ROUND" + (" (private chats and proposals revealed after the homeroom):" if ctx.reveal else ":"))
+    out.append("ROUND BY ROUND:")
     for r, lines in round_records:
         out.append(f"Round {r}:")
         out += lines or ["  (nobody did anything)"]

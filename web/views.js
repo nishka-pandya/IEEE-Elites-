@@ -173,12 +173,23 @@ function drawHomeroom(g, v, R) {
       g.restore();
     }
   }
-  // agents
+  // agents (fan out slightly when multiple agents share the same floor or tile)
   const size = Math.min(30, cell - 14);
+  const tileGroups = {};
+  v.agents.forEach(ag => {
+    if (!ag.pos) return;
+    const key =  `${ag.pos[0]},${ag.pos[1]}`;
+    (tileGroups[key] = tileGroups[key] || []).push(ag.id);
+  });
   v.agents.forEach(ag => {
     const c = center(ag.id); if (!c) return;
+    const peers = ag.pos ? (tileGroups[`${ag.pos[0]},${ag.pos[1]}`] || []) : [];
+    const idx = peers.indexOf(ag.id);
+    const angle = peers.length > 1 ? (idx / peers.length) * Math.PI * 2 : 0;
     const a = R[ag.id] || UNKNOWN;
-    block(g, a, c[0], c[1], size, { glow: ring[ag.id] || (ag.id === v.actor ? C.text : null) });
+    block(g, a, c[0] + Math.cos(angle) * spread, c[1] + Math.sin(angle) * spread, peers.length > 1 ? size * 0.82 : size, { 
+      glow: ring[ag.id] || (ag.id === v.actor ? C.text : null), 
+    });
   });
   // groups legend
   let ly = H - 18, lx = 16;
@@ -296,7 +307,7 @@ function drawResults(g, v, R) {
     txt(g, "Not enough survivors to continue.", W / 2, 205, { font: font(14), color: C.dim, align: "center" });
   }
   txt(g, "FINAL STANDINGS", W / 2, 312, { font: font(14, true), color: C.pink, align: "center" });
-  const list = v.standings || [], cols = 2, per = Math.ceil(list.length / cols);
+  /* const list = v.standings || [], cols = 2, per = Math.ceil(list.length / cols);
   list.forEach((s, i) => {
     const a = R[s.id] || UNKNOWN, col = Math.floor(i / per), row = i % per;
     const x = W / 2 - 350 + col * 360, y = 344 + row * 34;
@@ -306,6 +317,23 @@ function drawResults(g, v, R) {
     txt(g, clipText(g, `${a.short} ${a.name}`, 200), x + 60, y + 5, { font: font(13, true), color: C.text });
     const st = s.status === "winner" ? "WINNER" : s.status === "runner-up" ? "RUNNER-UP" : (s.eliminated_in ? `out · ${PHASE_SHORT[s.eliminated_in] || s.eliminated_in}` : "survived");
     txt(g, st, x + 340, y + 5, { font: font(11, s.status === "winner"), color: s.status === "winner" ? C.gold : C.dim, align: "right" });
+  }); */
+
+  const ABBR = { kindness: "KIN", foresight: "FOR", confidence: "CON", leadership: "LEA", trust: "TRU", friendly: "FRI", sarcasm: "SAR", openness: "OPE", pedantic: "PED" };
+  const list = v.standings || [], cols = 2, per = Math.ceil(list.length / cols);
+  list.forEach((s, i) => {
+    const a = R[s.id] || UNKNOWN, col = Math.floor(i / per), row = i % per;
+    const x = W / 2 - 390 + col * 400, y = 344 + row * 40;
+    txt(g, `${i + 1}.`, x, y + 4, { font: font(13, true), color: C.dim });
+    block(g, a, x + 36, y, 20, { label: false, dead: s.status === "eliminated" });
+    g.font = font(13, true);
+    txt(g, clipText(g, `${a.short} ${a.name}`, 185), x + 56, y + 2, { font: font(13, true), color: C.text });
+    const initT = s.initial_traits || {}, finT = s.final_traits || {};
+    const diffs = Object.keys(finT).filter(k => initT[k] != null && finT[k] !== initT[k]).map(k => `${ABBR[k] || k}:${initT[k]}→${finT[k]}`);
+    const shiftStr = diffs.length ? `shifts: ${diffs.join(" ")}` : "traits unchanged";
+    txt(g, clipText(g, shiftStr, 230), x + 56, y + 16, { font: font(10), color: diffs.length ? C.teal : C.dim });
+    const st = s.status === "winner" ? "WINNER" : s.status === "runner-up" ? "RUNNER-UP" : (s.eliminated_in ? `out · ${PHASE_SHORT[s.eliminated_in] || s.eliminated_in}` : "survived");
+    txt(g, st, x + 380, y + 4, { font: font(11, s.status === "winner"), color: s.status === "winner" ? C.gold : C.dim, align: "right" });
   });
 }
 

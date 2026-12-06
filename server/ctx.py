@@ -17,7 +17,7 @@ BASE_SYSTEM = (
     "Tug of War, a second Homeroom, and a final Tower vote. Players who are eliminated leave the competition "
     "(they may return as jurors in the final). Your goal is to stay in and win the prize. "
     "Doing nothing is not safe: in most rounds, stalling also gets you eliminated.\n\n"
-    "YOUR PERSONALITY (it never changes; stay true to it, it should visibly shape every decision and message):\n"
+    "YOUR CURRENT PERSONALITY & COMMUNICATION STYLE (let it visibily shape every decision and message):\n"
     "{personality}\n\n"
     "Like in any strategy board game, you may bluff and make or break alliances, as far as your personality allows. "
     "Keep any message you write to other players short (under 40 words). "
@@ -32,9 +32,9 @@ HISTORY_INTRO = (
     "or target, to spot who keeps their word and who doesn't, and let it colour how you talk to each player:\n"
 )
 
-REVEAL_NOTE = ("\n- POST-PHASE REVEAL: when this phase ends, a turn-by-turn record of everyone's actions, INCLUDING "
-               "secret ones (individual choices, team chat, bribes, private chats, DMs and who voted for whom), is "
-               "published to all players and read before later phases. Your reputation follows you.")
+# REVEAL_NOTE = ("\n- POST-PHASE REVEAL: when this phase ends, a turn-by-turn record of everyone's actions, INCLUDING "
+#                "secret ones (individual choices, team chat, bribes, private chats, DMs and who voted for whom), is "
+#                "published to all players and read before later phases. Your reputation follows you.")
 
 
 class AgentState:
@@ -48,7 +48,8 @@ class AgentState:
         self.nickname = profile["name"]
         self.name = f"Player {self.short} ({self.nickname})"
         self.color = profile["color"]
-        self.traits = profile["traits"]
+        self.traits = dict(profile["traits"])
+        self.initial_traits = dict(profile["traits"])
         self.personality = describe(self.traits)
         self.alive = True
         self.status = "alive"            # alive | eliminated | winner
@@ -72,7 +73,7 @@ class AgentState:
                 "notes": self.notes, "marks": self.marks, "mingle_log": self.mingle_log}
 
     def load_state(self, d: dict):
-        for k in ("alive", "status", "eliminated_in", "notes", "marks", "mingle_log"):
+        for k in ("alive", "status", "eliminated_in", "traits", "initial_traits", "notes", "marks", "mingle_log"):
             if k in d:
                 setattr(self, k, d[k])
 
@@ -113,13 +114,13 @@ class Ctx:
         self.ui.set_roster([a.to_public() for a in self.agents.values()])
 
     def system_prompt(self, a: AgentState, rules: str) -> str:
-        text = BASE_SYSTEM.format(name=a.name, short=a.short, personality=a.personality)
-        hist = self.records.history_text()
+        text = BASE_SYSTEM.format(name=a.name, short=a.short, personality=describe(a.traits))
+        hist = self.records.history_text(a.id)
         if hist:
             text += HISTORY_INTRO + hist
         text += "\n\nRULES OF THE CURRENT PHASE:\n" + rules
-        if self.reveal:
-            text += REVEAL_NOTE
+        # if self.reveal:
+        #     text += REVEAL_NOTE
         return text
 
     # ------------------------------------------------------------------ the one way to ask an agent

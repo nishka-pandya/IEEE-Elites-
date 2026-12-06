@@ -102,6 +102,7 @@ class Director:
         print("[lobby] All agents connected.")
         ui.event("system", f"All {len(self.profiles)} agents connected. The tournament begins.")
         for a in self.agents.values():
+            a.initial_traits = dict(a.traits)
             ui.event("system", f"{a.name}: {traits_short(a.traits)}", private=True)
         await ctx.wait(self.args.start_delay)
 
@@ -144,6 +145,7 @@ class Director:
                                               "text": f"You were eliminated in {title}. You stay connected: eliminated players form the jury in the Tower."})
             self.next_phase += 1
             self._save_checkpoint()
+            ctx.push_roster()
             ui.set_phases(self._phase_list())
             ui.event("system", f"{title} complete. Record saved.")
             await ctx.wait(self.args.intermission)
@@ -170,7 +172,13 @@ class Director:
         ui.set_phases(self._phase_list())
         ui.set_header(phase="results", title="RESULTS", banner=text, sub=f"Tournament '{self.args.tournament}'")
         ui.set_view({"type": "results", "winner": self.winner, "pot": ctx.pot,
-                     "standings": [{"id": a.id, "status": a.status, "eliminated_in": a.eliminated_in} for a in order]})
+                     "standings": [{
+                         "id": a.id, 
+                         "status": a.status, 
+                         "eliminated_in": a.eliminated_in,
+                         "initial_traits": getattr(a, "initial_traits", dict(a.traits)), 
+                         "final_traits": dict(a.traits), 
+                         } for a in order]})
         ctx.push_roster()
         ui.event("system", f"TOURNAMENT OVER. {text}", color="#f5c846")
         await self.hub.broadcast({"type": "game_over", "text": text})

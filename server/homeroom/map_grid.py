@@ -60,7 +60,7 @@ def resolve_spawns(
         commits: dict[str, int],
 ) -> list[dict]:
     """ Places agents at their committed spawn spots and logs any gap/betrayal between what an agent declared publicly vs where they actually spawned."""
-    occupied = set()
+    # occupied = set()
     spawn_events = []
 
     for agent_id, agent in world["agents"].items():
@@ -69,14 +69,14 @@ def resolve_spawns(
 
         pos = world["spawn_spots"].get(committedSpot, (2,2))
 
-        if pos in occupied:
-            for altSpot, altPos in world["spawn_spots"].items():
-                if altPos not in occupied:
-                    pos = altPos
-                    committedSpot = altSpot
-                    break
+        # if pos in occupied:
+        #     for altSpot, altPos in world["spawn_spots"].items():
+        #         if altPos not in occupied:
+        #             pos = altPos
+        #             committedSpot = altSpot
+        #             break
 
-        occupied.add(pos)
+        # occupied.add(pos)
         agent["pos"] = pos
         agent["room"] = get_room(world, pos)
         agent["declared_spawn"] = declaredSpot

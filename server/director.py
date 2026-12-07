@@ -27,15 +27,80 @@ PHASES = [
 ]
 
 
+def _is_finished(tdir: str) -> bool:
+    try:
+        with open(os.path.join(tdir, "state.json"), encoding="utf-8") as f:
+            return json.load(f).get("next_phase", 0) >= len(PHASES)
+    except (OSError, ValueError):
+        return False
+
+
+def _runs(root: str, base: str) -> list[str]:
+    """Existing run folders for a base name: base, base-2, base-3, ... (oldest first)."""
+    out = []
+    if os.path.isdir(os.path.join(root, base)):
+        out.append((1, base))
+    if os.path.isdir(root):
+        for d in os.listdir(root):
+            if d.startswith(base + "-") and d[len(base) + 1:].isdigit():
+                out.append((int(d[len(base) + 1:]), d))
+    return [d for _, d in sorted(out)]
+
+
+def resolve_run(root: str, base: str, mode: str) -> str:
+    """Which tournament folder to use.
+    new           -> a fresh folder: base if unused, else base-2, base-3, ... (never touches old runs)
+    resume        -> the newest unfinished run of base (crash recovery); a fresh one if there is none
+    replay        -> exactly the folder `base` (read-only viewing)
+    replay-latest -> the newest run of base (read-only viewing)"""
+    runs = _runs(root, base)
+    if mode in ("replay", "replay-latest"):
+        if mode == "replay" and os.path.isdir(os.path.join(root, base)):
+            return base
+        if not runs:
+            raise SystemExit(f"Nothing to replay: no tournament named '{base}' in {root}/.")
+        return runs[-1]
+    if mode == "resume":
+        for d in reversed(runs):     # unfinished = started (has a roster) but no winner yet
+            if os.path.exists(os.path.join(root, d, "roster.json")) and not _is_finished(os.path.join(root, d)):
+                return d
+        print(f"[director] No unfinished '{base}' run to resume; starting a new one.")
+    if not runs:
+        return base
+    n = 2
+    while os.path.exists(os.path.join(root, f"{base}-{n}")):
+        n += 1
+    return f"{base}-{n}"
+
+
 class Director:
-    def __init__(self, args):
+    def __init__(self, args, hub: AgentHub | None = None, ui: Spectators | None = None, profiles: list | None = None):
         self.args = args
-        self.tdir = os.path.join(args.tournaments_dir, args.tournament)
-        self.profiles = roster_mod.freeze_or_load(self.tdir, args.roster, args.players)
-        self.records = Records(self.tdir, args.history_chars)
-        self.ui = Spectators(self.records)
-        self.agents = {p["id"]: AgentState(p) for p in self.profiles}     # created ONCE, never regenerated
-        self.hub = AgentHub(self.profiles, args.deadline, on_change=self._on_connections)
+        self.mode = getattr(args, "mode", "new")
+        replay_latest = self.mode == "replay-latest"
+        if replay_latest:
+            self.mode = "replay"
+        self.base = args.tournament
+        self.name = resolve_run(args.tournaments_dir, self.base, "replay-latest" if replay_latest else self.mode)
+        self.tdir = os.path.join(args.tournaments_dir, self.name)
+        self.finished = False
+        if profiles is not None and self.mode == "new":       # new round with the same agents
+            self.profiles = roster_mod.freeze_profiles(self.tdir, profiles, source=f"new round of '{self.base}'")
+        else:
+            self.profiles = roster_mod.freeze_or_load(self.tdir, args.roster if self.mode != "replay" else None, args.players)
+        print(f"[director] Tournament folder: {self.tdir} (mode: {self.mode})")
+        self.records = Records(self.tdir, args.history_chars, readonly=self.mode == "replay")
+        if ui is None:
+            self.ui = Spectators(self.records)
+        else:
+            self.ui = ui
+            ui.reset(self.records)
+        self.agents = {p["id"]: AgentState(p) for p in self.profiles}     # created ONCE per tournament, never regenerated
+        if hub is None:
+            self.hub = AgentHub(self.profiles, args.deadline, on_change=self._on_connections)
+        else:
+            self.hub = hub
+            hub.on_change = self._on_connections
         self.rng = random.Random(args.seed)
         self.ctx = Ctx(self.hub, self.ui, self.records, self.agents, args, self.rng)
         self.state_path = os.path.join(self.tdir, "state.json")
@@ -44,7 +109,8 @@ class Director:
         self._load_checkpoint()
         self.ui.set_phases(self._phase_list())
         self.ctx.push_roster()
-        self.hub.welcome_extra = {"tournament": args.tournament, "phases": [t for _, t in PHASES]}
+        self.hub.welcome_extra = {"tournament": self.name, "phases": [t for _, t in PHASES]}
+        self.ui.set_header(tournament=self.name, mode=self.mode, can_restart=False)
 
     # ------------------------------------------------------------------ checkpoints
     def _load_checkpoint(self):
@@ -60,7 +126,7 @@ class Director:
             if aid in self.agents:
                 self.agents[aid].load_state(d)
         self.ui.set_header(pot=self.ctx.pot)
-        if self.next_phase:
+        if self.next_phase and self.mode != "replay":
             print(f"[director] Resuming tournament '{self.args.tournament}' at phase {self.next_phase + 1}"
                   f" ({PHASES[self.next_phase][1] if self.next_phase < len(PHASES) else 'results'}).")
 
@@ -90,11 +156,18 @@ class Director:
     # ------------------------------------------------------------------ main loop
     async def run(self):
         ui, ctx = self.ui, self.ctx
+        if self.mode == "replay":                       # read-only: show the saved tournament, never play
+            self.finished = True
+            last = ui.header.get("banner", "")
+            ui.set_header(title=f"REPLAY · {self.name}", banner=last or "Saved tournament",
+                          sub="Read-only. Use ▶ Replay below to watch it again.", can_restart=False)
+            print(f"[director] Replay mode: showing '{self.name}'. No agents needed.")
+            return
         ui.set_header(phase="lobby", title="LOBBY", banner="Waiting for agents to connect",
-                      sub=f"Tournament '{self.args.tournament}' · {len(self.profiles)} agents")
+                      sub=f"Tournament '{self.name}' · {len(self.profiles)} agents")
         self._on_connections()
         if self.next_phase >= len(PHASES):
-            print("[director] This tournament is already finished. Use a new --tournament name to play again.")
+            print(f"[director] '{self.name}' is already finished. Start a new round with the ↻ button in the UI.")
             await self._finish(already=True)
             return
         await self.hub.wait_for_all([p["id"] for p in self.profiles],
@@ -126,9 +199,14 @@ class Director:
                 lines = await homeroom.play(ctx, players, title.upper(), rounds=self.args.homeroom_rounds)
             elif slug == "tug":
                 teams = tug.build_teams(players, ctx.groups, self.rng)
-                note = ("Teams were formed from homeroom groups: " + "; ".join(
-                    f"{g['id']} ({', '.join(self.agents[m].short for m in g['members'] if m in self.agents)})"
-                    for g in ctx.groups.values()) if ctx.groups else "No homeroom groups formed, so teams were drawn at random.")
+                sh = lambda ids: ", ".join(self.agents[m].short for m in ids)
+                splits = tug.split_alliances(teams, ctx.groups)
+                note = ("Teams were formed from homeroom groups, keeping allies together where the numbers allowed: " + "; ".join(
+                    f"{g['id']} ({sh([m for m in g['members'] if m in self.agents])})" for g in ctx.groups.values())
+                    if ctx.groups else "No homeroom groups formed, so teams were drawn at random.")
+                if splits:
+                    note += " SPLIT ACROSS THE ROPE (these former allies are opponents in this match): " + "; ".join(
+                        f"{gid}: {sh(s0)} on {tug.TEAM_NAMES[0]} vs {sh(s1)} on {tug.TEAM_NAMES[1]}" for gid, s0, s1 in splits)
                 if not teams[0] or not teams[1]:
                     lines = ["Not enough players for two teams."]
                 else:
@@ -170,7 +248,8 @@ class Director:
             return (a.status != "winner", a.status != "runner-up", not a.alive, -late)
         order = sorted(self.agents.values(), key=rank)
         ui.set_phases(self._phase_list())
-        ui.set_header(phase="results", title="RESULTS", banner=text, sub=f"Tournament '{self.args.tournament}'")
+        self.finished = True
+        ui.set_header(phase="results", title="RESULTS", banner=text, sub=f"Tournament '{self.name}'", can_restart=True)
         ui.set_view({"type": "results", "winner": self.winner, "pot": ctx.pot,
                      "standings": [{
                          "id": a.id, 
@@ -183,4 +262,13 @@ class Director:
         ui.event("system", f"TOURNAMENT OVER. {text}", color="#f5c846")
         await self.hub.broadcast({"type": "game_over", "text": text})
         print(f"\n[director] TOURNAMENT OVER. {text}\n[director] Records: {self.tdir}\n"
-              f"[director] The UI stays up; press Ctrl+C to stop the server.")
+              f"[director] Click '↻ New tournament' in the UI to play another round with the same agents, "
+              f"or press Ctrl+C to stop the server.")
+
+    def new_round(self) -> "Director":
+        """A fresh tournament with the SAME agents (starting personalities, no memory), reusing the
+        connected agent processes and the open browsers."""
+        import copy
+        a = copy.copy(self.args)
+        a.mode, a.tournament, a.roster = "new", self.base, None
+        return Director(a, hub=self.hub, ui=self.ui, profiles=self.profiles)

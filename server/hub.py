@@ -137,6 +137,20 @@ class Spectators:
         self.frames: list[dict] =[]
         self._load_saved_frames()
 
+    def reset(self, recorder):
+        """New round: forget the old tournament and tell every open browser to start over."""
+        self.feed, self.frames, self.seq = [], [], 0
+        self.view = {"type": "lobby"}
+        self.header = {"title": "LOBBY", "banner": "", "sub": "", "pot": 0, "phase": "lobby"}
+        self.roster, self.phases = [], []
+        self.recorder = recorder
+        self._load_saved_frames()
+        self._broadcast(self._snapshot())
+
+    def _snapshot(self) -> dict:
+        return {"type": "snapshot", "header": self.header, "view": self.view, "roster": self.roster,
+                "phases": self.phases, "feed": self.feed[-self.feed_keep:], "frames": self.frames}
+
     def _load_saved_frames(self):
         if not self.recorder or not getattr(self.recorder, "events_path", None):
             return
@@ -154,6 +168,20 @@ class Spectators:
                         self.frames.append({"_frame": True, "type": "event", "event": obj})
         except Exception:
             pass
+        # Continue numbering after the saved events. (Restarting at 1 made browsers drop every new
+        # event after a resume, because they ignore events with a number they have already seen.)
+        self.seq = max([e.get("seq", 0) for e in self.feed] or [0])
+        # Show the last saved screen (results of a finished tournament) instead of an empty lobby.
+        for fr in self.frames:
+            t = fr.get("type")
+            if t == "view":
+                self.view = fr["view"]
+            elif t == "header":
+                self.header = dict(fr["header"])
+            elif t == "roster":
+                self.roster = fr["roster"]
+            elif t == "phases":
+                self.phases = fr["phases"]
 
     def _record_frame(self, msg: dict):
         frame = {"_frame": True, **msg}
@@ -166,8 +194,7 @@ class Spectators:
         conn = _Conn(ws)
         self.clients.add(conn)
         try:
-            await conn.send({"type": "snapshot", "header": self.header, "view": self.view, "roster": self.roster,
-                             "phases": self.phases, "feed": self.feed[-self.feed_keep:], "frames": self.frames})
+            await conn.send(self._snapshot())
             while True:
                 await ws.receive_text()       # spectators don't send anything we need
         except (WebSocketDisconnect, RuntimeError):

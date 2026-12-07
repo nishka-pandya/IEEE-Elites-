@@ -8,7 +8,7 @@ from datetime import datetime
 
 
 class Records:
-    def __init__(self, tdir: str, history_chars: int = 24000):
+    def __init__(self, tdir: str, history_chars: int = 24000, readonly: bool = False):
         self.dir = tdir
         self.history_path = os.path.join(tdir, "history.txt")
         self.events_path = os.path.join(tdir, "events.jsonl")
@@ -17,9 +17,12 @@ class Records:
         self.private_dir = os.path.join(tdir, "private")
         os.makedirs(self.private_dir, exist_ok=True)
         self.history_chars = history_chars
-        self._events = open(self.events_path, "a", encoding="utf-8")
+        self.readonly = readonly          # replay mode: never append to a saved tournament
+        self._events = None if readonly else open(self.events_path, "a", encoding="utf-8")
 
     def log_event(self, e: dict):
+        if self._events is None:
+            return
         self._events.write(json.dumps(e, default=str) + "\n")
         self._events.flush()
 

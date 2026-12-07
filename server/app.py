@@ -37,6 +37,7 @@ def create_app(director, base_args=None) -> FastAPI:
             except SystemExit as e:
                 print(f"[director] stopped: {e}")
                 d.ui.event("system", f"Tournament stopped: {e}", color="#eb3c3c")
+                d.ui.event("system", f"Tournament stopped: {e}", color="#eb3c3c")
             except Exception as e:
                 import traceback
                 traceback.print_exc()
@@ -46,12 +47,27 @@ def create_app(director, base_args=None) -> FastAPI:
 
     @app.on_event("startup")
     async def _start():
+        loop = asyncio.get_running_loop()
+
+        def notify_shutdown():          # called from the Ctrl+C handler: tell agents to close their windows
+            print("[server] Shutting down: telling agents to close.")
+            asyncio.run_coroutine_threadsafe(
+                state["director"].hub.broadcast({"type": "shutdown"}), loop) if loop.is_running() else None
+        app.state.notify_shutdown = notify_shutdown
         if state["ready"]:
             await _launch_director(director)
         else:
             director.ui.set_header(phase="lobby", title="PRE-GAME SETUP",
                                    banner="Configure match settings in the browser",
                                    sub="Choose New Run or Load Previous Replay")
+
+
+    @app.on_event("shutdown")
+    async def _stop():
+        try:
+            await asyncio.wait_for(state["director"].hub.broadcast({"type": "shutdown"}), 2)
+        except Exception:
+            pass
 
     @app.websocket("/ws/agent")
     async def agent_ws(ws: WebSocket):
@@ -65,13 +81,15 @@ def create_app(director, base_args=None) -> FastAPI:
     async def api_state():
         d = state["director"]
         return JSONResponse({
-             "ready": state["ready"],
-             "tournament": d.args.tournament,
-             "header": d.ui.header,
-             "view": d.ui.view,
-             "roster": d.ui.roster,
-             "phases": d.ui.phases,
-             "connected": d.hub.connected(),
+            "ready": state["ready"],
+            "tournament": getattr(d, "name", d.args.tournament),
+            "mode": getattr(d, "mode", "new"),
+            "finished": getattr(d, "finished", False),
+            "header": d.ui.header,
+            "view": d.ui.view,
+            "roster": d.ui.roster,
+            "phases": d.ui.phases,
+            "connected": d.hub.connected(),
         })
 
     @app.get("/api/tournaments")
@@ -104,8 +122,12 @@ def create_app(director, base_args=None) -> FastAPI:
         new_args.setup = False
         if mode == "replay":
             new_args.tournament = str(body.get("tournament") or new_args.tournament).strip()
+            if hasattr(new_args, "mode"):
+                new_args.mode = "replay"
         else:
             new_args.tournament = str(body.get("tournament") or "showcase_run").strip()
+            if hasattr(new_args, "mode"):
+                new_args.mode = "new"
             new_args.players = max(4, min(12, int(body.get("players", 8))))
             new_args.homeroom_rounds = max(2, min(6, int(body.get("homeroom_rounds", 5))))
             new_args.speed = float(body.get("speed", 1.0))
@@ -129,7 +151,20 @@ def create_app(director, base_args=None) -> FastAPI:
                 })
             except Exception:
                 pass
-        return JSONResponse({"ok": True, "mode": mode, "tournament": new_args.tournament, "roster": new_dir.ui.roster})
+        return JSONResponse({"ok": True, "mode": mode, "tournament": getattr(new_dir, "name", new_args.tournament), "roster": new_dir.ui.roster})
+
+    @app.post("/api/new")
+    async def new_round():
+        """Start another tournament with the same agents (only after the current one has finished)."""
+        d = state["director"]
+        if getattr(d, "mode", "new") == "replay":
+            return JSONResponse({"error": "This server is in replay mode. Start a new game with launch.py."}, status_code=409)
+        if not getattr(d, "finished", False):
+            return JSONResponse({"error": "The current tournament is still running."}, status_code=409)
+        nd = d.new_round()
+        await nd.hub.broadcast({"type": "phase", "slug": "lobby", "title": f"NEW ROUND: {nd.name}"})
+        await _launch_director(nd)
+        return JSONResponse({"tournament": nd.name})
 
     @app.get("/")
     async def index():

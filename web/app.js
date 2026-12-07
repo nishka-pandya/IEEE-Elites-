@@ -69,6 +69,19 @@ $("rp-speed").onclick = () => {
   $("rp-speed").textContent = `${RP.speed}x`;
   if (RP.playing) { stopReplayTimer(); startReplay(); }
 };
+$("rp-new").onclick = async () => {
+  const b = $("rp-new");
+  b.disabled = true; b.textContent = "Starting…";
+  try {
+    const r = await fetch("/api/new", { method: "POST" });
+    const j = await r.json();
+    if (!r.ok) $("sub").textContent = j.error || "Could not start a new tournament.";
+  } catch (err) {
+    $("sub").textContent = "Could not reach the server.";
+  } finally {
+    b.disabled = false; b.textContent = "↻ New tournament";
+  }
+};
 $("rp-live").onclick = () => {
   stopReplayTimer();
   seekReplay(RP.frames.length - 1);
@@ -123,6 +136,7 @@ function setHeader(h) {
   $("sub").textContent = h.sub || "";
   $("pot").textContent = `₩${(h.pot || 0).toLocaleString()}`;
   document.title = `${h.title || "Squid Game"} · Agentic Squid Game`;
+  $("rp-new").hidden = !h.can_restart;
   setPhases(S.phases);
 }
 const SHORT = { rlgl: "RED LIGHT", homeroom1: "HOMEROOM", tug: "TUG OF WAR", homeroom2: "HOMEROOM", tower: "TOWER" };

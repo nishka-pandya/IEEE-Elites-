@@ -27,20 +27,21 @@
 
     <main>
       <section id="stage">
-        <canvas id="board" width="880" height="620"></canvas>
-        <div id="replay-bar" style="display: flex;align-items: center;gap: 8px;padding: 6px 12px;background: #161620;border-top: 1px solid #323246;font-size: 12px;">
+        <div id="board-wrap"><canvas id="board" width="880" height="620"></canvas></div>
+        <div id="replay-bar">
           <button id="rp-play" title="Play / Pause Replay">▶ Replay</button>
           <button id="rp-prev" title="Step Backward">⏮</button>
           <button id="rp-next" title="Step Forward">⏭</button>
-          <input id="rp-slider" type="range" min="0" max="0" value="0" style="flex:1;accent-color:#ed1b76;">
-          <span id="rp-pos" style="color:#78788c;min-width:74px;text-align:right;">0 / 0</span>
+          <input id="rp-slider" type="range" min="0" max="0" value="0">
+          <span id="rp-pos">0 / 0</span>
           <button id="rp-speed" title="Playback Speed">1x</button>
-          <button id="rp-live" style="color:#3cdc78;" hidden title="Jump back to Live / End">● Live</button>
+          <button id="rp-live" hidden title="Jump back to Live / End">● Live</button>
+          <button id="rp-new" hidden title="Play another tournament with the same agents (starting personalities, fresh memory)">↻ New tournament</button>
         </div>
         <div id="traits" class="overlay" hidden>
           <div class="overlay-head"><span>PERSONALITIES</span><button data-close>✕ <kbd>T</kbd></button></div>
           <table id="traits-table"></table>
-          <p class="hint">Live sliders (agents ,ay adjust ±1 after Homeroom). 0–3 low · 4–6 medium · 7–10 high.</p>
+          <p class="hint">Live sliders (agents may adjust ±1 after Homeroom). 0–3 low · 4–6 medium · 7–10 high.</p>
         </div>
         <div id="setup-modal" class="overlay" hidden>
           <div class="overlay-head"><span>PRE-GAME SETUP &amp; REPLAYS</span><button id="setup-close">✕</button></div>

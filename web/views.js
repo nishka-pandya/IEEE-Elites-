@@ -185,6 +185,7 @@ function drawHomeroom(g, v, R) {
     const c = center(ag.id); if (!c) return;
     const peers = ag.pos ? (tileGroups[`${ag.pos[0]},${ag.pos[1]}`] || []) : [];
     const idx = peers.indexOf(ag.id);
+    const spread = peers.length > 1 ? cell * 0.22 : 0;      // fan-out distance when agents share a tile
     const angle = peers.length > 1 ? (idx / peers.length) * Math.PI * 2 : 0;
     const a = R[ag.id] || UNKNOWN;
     block(g, a, c[0] + Math.cos(angle) * spread, c[1] + Math.sin(angle) * spread, peers.length > 1 ? size * 0.82 : size, { 

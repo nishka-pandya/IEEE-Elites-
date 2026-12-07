@@ -98,6 +98,16 @@ def freeze_or_load(tournament_dir: str, agents_file: str | None, limit: int | No
     return profiles
 
 
+def freeze_profiles(tournament_dir: str, profiles: list[dict], source: str) -> list[dict]:
+    """New round with the SAME agents: write their starting profiles into a fresh tournament folder."""
+    os.makedirs(tournament_dir, exist_ok=True)
+    path = os.path.join(tournament_dir, "roster.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"source": source, "sha256": digest(profiles), "agents": profiles}, f, indent=2)
+    print(f"[roster] New round: {len(profiles)} agents (starting personalities) -> {path}")
+    return profiles
+
+
 def verify(tournament_dir: str, profiles: list[dict]):
     """Called before every phase: the frozen roster on disk must still match what is running."""
     with open(os.path.join(tournament_dir, "roster.json"), encoding="utf-8") as f:

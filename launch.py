@@ -60,7 +60,7 @@ def open_terminal(title: str, cmd: list[str], log_path: str | None) -> subproces
         return subprocess.Popen(cmd, cwd=ROOT, stdout=open(log_path, "w", encoding="utf-8"), stderr=subprocess.STDOUT)
     if os.name == "nt":
         return subprocess.Popen(cmd, cwd=ROOT, creationflags=subprocess.CREATE_NEW_CONSOLE)
-    line = f"cd {shlex.quote(ROOT)} && {shlex.join(cmd)}"
+    line = f"cd {shlex.quote(ROOT)} && {shlex.join(cmd)}; exit"   # `exit` lets the terminal window close
     if sys.platform == "darwin":
         script = line.replace("\\", "\\\\").replace('"', '\\"')
         subprocess.Popen(["osascript", "-e", f'tell application "Terminal" to do script "{script}"',
@@ -80,7 +80,12 @@ def main():
     p = argparse.ArgumentParser(description="Launch the server, one terminal per agent, and the UI.",
                                 epilog="Unknown options are passed to the server (see: python -m server --help).")
     p.add_argument("--roster", default="agents.json", help="agents file (used the first time a tournament starts)")
-    p.add_argument("--tournament", default="spartan")
+    p.add_argument("--tournament", default="spartan",
+                   help="tournament name. Every launch starts a NEW round: spartan, then spartan-2, spartan-3, ...")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--resume", action="store_true", help="continue the newest UNFINISHED round instead (after a crash)")
+    mode.add_argument("--replay", nargs="?", const="", metavar="NAME",
+                      help="just watch a saved tournament (default: the newest round of --tournament); no agents, no API")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--mock", action="store_true", help="agents make no API calls (free test run)")
     p.add_argument("--model", default=None, help="model for the agents (default claude-haiku-5-5)")
@@ -90,35 +95,38 @@ def main():
     p.add_argument("--no-browser", action="store_true")
     args, server_extra = p.parse_known_args()
 
-    state_file = os.path.join(ROOT, "tournaments", args.tournament, "state.json")
-    is_finished = False
-    if os.path.exists(state_file):
-        try:
-            with open(state_file, encoding="utf-8") as f:
-                is_finished = json.load(f).get("next_phase", 0) >= 5
-        except Exception:
-            pass
+    replay = args.replay is not None
+    run_mode = ("replay" if args.replay else "replay-latest") if replay else ("resume" if args.resume else "new")
+    if replay and args.replay:
+        args.tournament = args.replay
 
-    if not args.mock and not is_finished and not os.environ.get("ANTHROPIC_API_KEY"):
+    if not args.mock and not replay and not os.environ.get("ANTHROPIC_API_KEY"):
         raise SystemExit("ANTHROPIC_API_KEY is not set. Set it first, or add --mock for a free test run.\n"
                          "  Windows:     set ANTHROPIC_API_KEY=sk-ant-...\n"
                          "  PowerShell:  $env:ANTHROPIC_API_KEY=\"sk-ant-...\"\n"
                          "  Mac/Linux:   export ANTHROPIC_API_KEY=sk-ant-...")
 
     url = f"http://127.0.0.1:{args.port}"
-    server_cmd = [sys.executable, "-m", "server", "--tournament", args.tournament, "--port", str(args.port)]
-    if not os.path.exists(os.path.join(ROOT, "tournaments", args.tournament, "roster.json")):
-        server_cmd += ["--roster", args.roster]
+    server_cmd = [sys.executable, "-m", "server", "--tournament", args.tournament, "--port", str(args.port),
+                  "--mode", run_mode, "--roster", args.roster]
     server_cmd += server_extra
     print(f"Starting server: {shlex.join(server_cmd)}")
     server = subprocess.Popen(server_cmd, cwd=ROOT)
     procs = []
     try:
         state = wait_for_server(url, server)
+        run_name = state.get("tournament", args.tournament)
+        if replay:
+            print(f"Replay of '{run_name}' (read-only, no agents). Opening the browser...")
+            if not args.no_browser:
+                webbrowser.open(url)
+            print(f"\nSpectator UI: {url}\nPress Ctrl+C here to stop.\n")
+            server.wait()
+            return
         agents = state["roster"]
-        print(f"Server is up. Opening {len(agents)} agent terminal(s)...")
+        print(f"Server is up: tournament '{run_name}'. Opening {len(agents)} agent terminal(s)...")
         os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
-        env_file = os.path.join(ROOT, "tournaments", args.tournament, ".agent_env")
+        env_file = os.path.join(ROOT, "tournaments", run_name, ".agent_env")
         if not args.mock and os.name != "nt" and not args.no_terminals:
             write_env_file(env_file)
         no_term = args.no_terminals
@@ -132,8 +140,9 @@ def main():
                 cmd.append("--debug")
             if args.thinking:
                 cmd.append("--thinking")
+            cmd += ["--exit-with-server", "--server-grace", "10"]   # close together with the server
             if not no_term:
-                cmd.append("--hold")
+                cmd.append("--hold")            # only pauses if the agent hits an error you need to read
                 if os.path.exists(env_file):
                     cmd += ["--env-file", env_file]
             log = os.path.join(ROOT, "logs", f"agent_{a['short']}.log") if no_term else None
@@ -148,16 +157,25 @@ def main():
             time.sleep(0.15)
         if not args.no_browser:
             webbrowser.open(url)
-        print(f"\nSpectator UI: {url}\nPress Ctrl+C here to stop the server (agent windows close when the tournament ends).\n")
+        print(f"\nSpectator UI: {url}\nWhen a tournament ends, click '↻ New tournament' in the UI to play another round "
+              f"with the same agents.\nPress Ctrl+C here to stop the server.\n")
         server.wait()
     except KeyboardInterrupt:
         print("\nStopping...")
     finally:
-        if server.poll() is None:
+        try:                            # Ctrl+C reached the server too: let it shut down cleanly
+            server.wait(timeout=5)      # (it tells the agents to close)
+        except subprocess.TimeoutExpired:
             server.terminate()
-        for pr in procs:
-            if args.no_terminals and pr.poll() is None:
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+        time.sleep(1.0)                 # give agents a moment to close on their own
+        for pr in procs:                # then make sure: stop every agent process we started
+            if pr.poll() is None:
                 pr.terminate()
+        print("Server and agents stopped.")
 
 
 if __name__ == "__main__":

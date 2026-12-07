@@ -145,7 +145,16 @@ class Brain:
 
 
 # --------------------------------------------------------------------- connection loop
-async def run(args):
+SERVER_STOPPING = {1001, 1012}   # "going away" / "service restart": the server is shutting down
+
+
+def _close_code(e) -> int | None:
+    rcvd = getattr(e, "rcvd", None)
+    return getattr(rcvd, "code", None)
+
+
+async def run(args) -> str:
+    """Returns "ok" when the agent ends normally (server stopped or gone), "error" when something went wrong."""
     brain = Brain(args)
     await asyncio.to_thread(brain.check_api)
     profile = None
@@ -175,7 +184,10 @@ async def run(args):
                         show_welcome(profile, args)
                     elif t == "error":
                         say(f"Server refused connection: {msg.get('error')}", RED)
-                        return
+                        return "error"
+                    elif t == "shutdown":
+                        say("\nThe server is shutting down. Closing this agent.", GOLD)
+                        return "ok"
                     elif t == "request":
                         asyncio.create_task(handle(msg))
                     elif t == "phase":
@@ -186,16 +198,23 @@ async def run(args):
                         say(f"\n  ■ {msg.get('text')}", RED if msg.get("status") == "eliminated" else GREEN)
                     elif t == "game_over":
                         say(f"\n{'═' * 70}\n  TOURNAMENT OVER: {msg.get('text')}\n{'═' * 70}", GOLD + BOLD)
-                        return
+                        say("  Staying connected for the next round (click '↻ New tournament' in the browser). "
+                            "This window closes by itself when the server stops.", TEAL)
+                if args.exit_with_server and ws.close_code in SERVER_STOPPING:
+                    say("\nThe server stopped. Closing this agent.", GOLD)
+                    return "ok"
         except (OSError, websockets.exceptions.WebSocketException) as e:
             if profile is None and time.time() > give_up:
                 say(f"Could not reach the server at {args.server}: {e}", RED)
-                return
+                return "error"
             if profile is not None:
+                if args.exit_with_server and _close_code(e) in SERVER_STOPPING:
+                    say("\nThe server stopped. Closing this agent.", GOLD)
+                    return "ok"
                 lost_since = lost_since or time.time()
-                if time.time() - lost_since > 90:
-                    say("The server has been gone for 90 seconds. Stopping.", RED)
-                    return
+                if time.time() - lost_since > args.server_grace:
+                    say(f"The server has been gone for {args.server_grace:.0f} seconds. Closing this agent.", GOLD)
+                    return "ok"
                 say(f"Connection lost ({type(e).__name__}); reconnecting...", GOLD)
             await asyncio.sleep(1.0)
         else:
@@ -233,7 +252,11 @@ def main():
     p.add_argument("--thinking", action="store_true", help="turn on Haiku's thinking (shown after [thinking])")
     p.add_argument("--debug", action="store_true", help="write every API call to logs/agent_<id>_*_debug.txt")
     p.add_argument("--connect-timeout", type=float, default=120)
-    p.add_argument("--hold", action="store_true", help="wait for Enter before closing the window")
+    p.add_argument("--hold", action="store_true", help="if the agent stops because of an ERROR, wait for Enter so you can read it")
+    p.add_argument("--exit-with-server", action="store_true",
+                   help="close as soon as the server shuts down (used by launch.py)")
+    p.add_argument("--server-grace", type=float, default=90,
+                   help="seconds to keep trying to reconnect after the server disappears before closing")
     p.add_argument("--env-file", default=None, help="file with ANTHROPIC_API_KEY=... (used by launch.py)")
     args = p.parse_args()
     if args.env_file and os.path.exists(args.env_file):
@@ -245,13 +268,15 @@ def main():
             args.model = os.environ["SQUID_MODEL"]
     args.id = args.id if args.id.startswith("p") else f"p{int(args.id):03d}"
     set_title(f"Agent {args.id}")
+    result = "ok"
     try:
-        asyncio.run(run(args))
+        result = asyncio.run(run(args)) or "ok"
     except KeyboardInterrupt:
         pass
-    except SystemExit as e:
+    except SystemExit as e:          # e.g. missing API key, failed API check
         say(str(e), RED)
-    if args.hold:
+        result = "error"
+    if args.hold and result == "error":     # only keep the window open when there is an error to read
         try:
             input("\nPress Enter to close this window...")
         except EOFError:

@@ -1,6 +1,8 @@
 """Phase: Tug of War with secret bribes. Teams are built by the director from homeroom groups."""
 from __future__ import annotations
 
+from itertools import combinations
+
 from ..ctx import Ctx, clamp_int
 from ..records import clip
 
@@ -10,7 +12,11 @@ MAX_PULLS = 8
 TEAM_NAMES = ("TRIANGLE", "CIRCLE")
 
 RULES = f"""TUG OF WAR (with bribes).
-- Two teams. Teams were formed from the homeroom groups: allies were put on the same side where possible.
+- Two teams. Teams were formed from the homeroom groups: allies were put on the same side wherever the numbers allowed.
+- ALLIANCES STOP AT THE ROPE: you survive only if YOUR team wins (or through an accepted bribe). A homeroom ally who ended up
+  on the OTHER team is your OPPONENT for this whole match: if their team wins, you are eliminated. Do not hold back, go easy,
+  or coordinate with them to help their side; pull against them. Your alliance can resume after the match if you both survive.
+  The only rule-based deal across the rope is a captain's bribe (below).
 - A rope marker starts at 0. A team wins when the marker reaches {WIN_AT} notches on its side. The losing team is eliminated.
 - Each player has {STRENGTH} strength points for the WHOLE match. Spent strength is gone.
 - Each pull: (1) private team chat; (2) each team's captain may send ONE secret bribe to one enemy player:
@@ -21,32 +27,79 @@ RULES = f"""TUG OF WAR (with bribes).
 - After {MAX_PULLS} pulls (or when all strength is spent) the team on whose side the rope sits wins; if it is at 0, a coin flip decides."""
 
 
-def build_teams(players: list, groups: dict, rng) -> list[list]:
-    """Homeroom decides the teams: each group stays together on one side where it fits,
-    big rival groups go to opposite sides, ungrouped players fill the gaps."""
-    cap = [len(players) // 2, len(players) - len(players) // 2]
+def ally_weights(players: list, groups: dict) -> dict:
+    """How strongly each pair wants to be on the same side.
+    Same homeroom group = 10. Private 'ally' marks: one-sided = 1, mutual = 4. Each 'enemy' mark = -2."""
     ids = {a.id: a for a in players}
-    glist = []
-    for g in groups.values():
-        members = [ids[m] for m in g.get("members", []) if m in ids]
-        if len(members) >= 2:
-            glist.append(members)
-    glist.sort(key=len, reverse=True)
-    teams = [[], []]
-    placed = set()
-    for members in glist:
-        side = 0 if (cap[0] - len(teams[0])) >= (cap[1] - len(teams[1])) else 1
-        for m in members:
-            if len(teams[side]) >= cap[side]:      # group too big for one side: overflow to the other
-                side = 1 - side
-            teams[side].append(m)
-            placed.add(m)
-    rest = [a for a in players if a not in placed]
-    rng.shuffle(rest)
-    for a in rest:
-        side = 0 if len(teams[0]) < cap[0] else 1
-        teams[side].append(a)
+    w = {}
+
+    def add(x, y, v):
+        if x != y and x in ids and y in ids:
+            k = tuple(sorted((x, y)))
+            w[k] = w.get(k, 0) + v
+    for g in (groups or {}).values():
+        members = [m for m in g.get("members", []) if m in ids]
+        for x, y in combinations(members, 2):
+            add(x, y, 10)
+    for a in players:
+        for tid, m in (a.marks or {}).items():
+            stance = m.get("stance") if isinstance(m, dict) else None
+            if stance == "ally":
+                add(a.id, tid, 1)
+                other = ids.get(tid)
+                if other and (other.marks or {}).get(a.id, {}).get("stance") == "ally":
+                    add(a.id, tid, 1)          # mutual bonus (each side adds 1 + 1 = 4 in total)
+            elif stance == "enemy":
+                add(a.id, tid, -2)
+    return w
+
+
+def build_teams(players: list, groups: dict, rng) -> list[list]:
+    """Homeroom decides the teams. Of all even splits, pick the one that keeps the most alliance weight
+    on the same side (groups first, then private ally marks; enemies apart). Ties are broken at random.
+    Exact search up to 16 players; above that, a greedy fallback."""
+    n = len(players)
+    if n < 2:
+        return [list(players), []]
+    w = ally_weights(players, groups)
+    order = list(players)
+    rng.shuffle(order)                       # random tie-break among equally good splits
+    size0 = n // 2
+
+    def score(side0_ids):
+        return sum(v for (x, y), v in w.items() if (x in side0_ids) == (y in side0_ids))
+
+    best, best_score = None, None
+    if n <= 16:
+        for combo in combinations(order, size0):
+            s0 = {a.id for a in combo}
+            sc = score(s0)
+            if best_score is None or sc > best_score:
+                best, best_score = s0, sc
+    else:                                    # greedy: biggest groups first, then fill
+        best = set()
+        for g in sorted((groups or {}).values(), key=lambda g: -len(g.get("members", []))):
+            members = [m for m in g.get("members", []) if m in {a.id for a in players} and m not in best]
+            if len(best) + len(members) <= size0:
+                best |= set(members)
+        for a in order:
+            if len(best) < size0 and a.id not in best:
+                best.add(a.id)
+    teams = [[a for a in order if a.id in best], [a for a in order if a.id not in best]]
     return [sorted(t, key=lambda a: -a.traits["leadership"]) for t in teams]   # captain first
+
+
+def split_alliances(teams: list[list], groups: dict) -> list[tuple]:
+    """Homeroom groups whose members ended up on different sides: [(group_id, side0_members, side1_members)]."""
+    side = {a.id: t for t, team in enumerate(teams) for a in team}
+    out = []
+    for g in (groups or {}).values():
+        members = [m for m in g.get("members", []) if m in side]
+        s0 = [m for m in members if side[m] == 0]
+        s1 = [m for m in members if side[m] == 1]
+        if s0 and s1:
+            out.append((g.get("id", "?"), s0, s1))
+    return out
 
 
 async def play(ctx: Ctx, teams: list[list], group_note: str = "") -> list[str]:
@@ -57,6 +110,12 @@ async def play(ctx: Ctx, teams: list[list], group_note: str = "") -> list[str]:
     traitors = {0: set(), 1: set()}
     bribe_record, pull_record = [], []
     team_logs = {0: [], 1: []}
+    # who was allied with whom in the homeroom (groups), so prompts can say plainly who is friend and who is foe now
+    ally_ids = {a.id: set() for a in players}
+    for g in (ctx.groups or {}).values():
+        members = [m for m in g.get("members", []) if m in ally_ids]
+        for m in members:
+            ally_ids[m] |= set(members) - {m}
     st = {"rope": 0, "pull": 0, "totals": None, "last": {}, "bribe_now": [], "winner": None}
 
     def side(t):
@@ -82,7 +141,16 @@ async def play(ctx: Ctx, teams: list[list], group_note: str = "") -> list[str]:
         mine = st["rope"] * side(t)
         rope_desc = "centered" if mine == 0 else (f"{mine} notch(es) toward YOUR side" if mine > 0 else f"{-mine} notch(es) toward the ENEMY side")
         lines = [f"You are on {label(t)} (captain: {teams[t][0].name}). Teammates: {', '.join(a.name for a in teams[t] if a is not me) or 'none'}.",
-                 f"Enemies ({label(1 - t)}): {', '.join(a.name for a in teams[1 - t])}.",
+                 f"Enemies ({label(1 - t)}): {', '.join(a.name for a in teams[1 - t])}."]
+        friends = [a.name for a in teams[t] if a.id in ally_ids[me.id]]
+        foes = [a.name for a in teams[1 - t] if a.id in ally_ids[me.id]]
+        if friends:
+            lines.append(f"Your homeroom allies ON YOUR TEAM: {', '.join(friends)}. Work with them: you win or lose together.")
+        if foes:
+            lines.append(f"Your homeroom allies now on the ENEMY team: {', '.join(foes)}. For this match they are your OPPONENTS: "
+                         f"if their team wins, you are eliminated (unless you accepted their captain's bribe). Pull against them; "
+                         f"do not hold back or coordinate to help their side. The alliance can resume after the match if you both survive.")
+        lines += [
                  f"PULL {st['pull']} of {MAX_PULLS}. Rope is {rope_desc}. You win at {WIN_AT}, you lose at -{WIN_AT}.",
                  f"Your remaining strength: {strength[me]} (teammates' remaining strength is unknown to you)."]
         if st["totals"]:

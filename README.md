@@ -65,11 +65,32 @@ There is no reviving. If fewer than 2 players are left before a phase, the tourn
 ## Files per tournament (`tournaments/<name>/`)
 
 - **`roster.json`:** frozen agents and their hash
-- **`state.json`:** checkpoint after each phase. Re-running the same `--tournament` **resumes** at the next phase with the same agents.
+- **`state.json`:** checkpoint after each phase (used by `--resume`).
 - **`history.txt` and `matches/NN_<phase>.txt`:** the turn-by-turn records agents read
 - **`events.jsonl`:** every feed event, for analysis or replay
 
-To start over, use a new `--tournament` name.
+## New rounds, resuming and replays
+
+| You want to… | Do this |
+|---|---|
+| **Play a new round** | Just run `launch.py` again. **Every launch starts a fresh round** in a new folder: `spartan`, then `spartan-2`, `spartan-3`, … Old rounds are never touched. |
+| **Play another round without restarting** | When a tournament ends, click **↻ New tournament** under the board. The same agents (still connected in their terminals) play a fresh tournament with their **starting** personalities and no memory of the last one. |
+| **Continue after a crash** | `run.bat launch.py --resume`: continues the newest *unfinished* round of `--tournament` from its last completed phase. |
+| **Watch a saved tournament** | `run.bat launch.py --replay` (newest round) or `--replay spartan-2` (that exact round). Read-only: no agents, no API key, nothing is written. Use ▶ Replay under the board. |
+
+The server has the same choices as `--mode new | resume | replay | replay-latest`.
+
+**Stopping:** press **Ctrl+C** in the launcher window, or just close it. The agent windows close by themselves:
+- **On Ctrl+C,** the server tells the agents to shut down and they close immediately.
+- **If the server window is closed or the server crashes,** the agents notice it's gone and close after 10 seconds (in case it's only restarting).
+- **The launcher** also stops every agent process it started.
+
+An agent window only stays open ("Press Enter to close") if that agent stopped because of an **error** you need to read, such as a missing API key. (Agents started by hand, without the launcher, keep trying to reconnect for 90 seconds; see `--server-grace` and `--exit-with-server`.)
+
+## Tug of War teams and alliances
+
+- **Teams keep allies together.** Of all even splits, the server picks the one that keeps the most allies on the same side: homeroom groups count most, then private "ally" marks, and "enemy" marks push players apart.
+- **When an alliance has to be split** (e.g. a group of 3 in a 4-player match), the announcement lists it. Each agent is told plainly which allies are on its team and which are now on the **enemy** team, and that those former allies are opponents for the match: if their team wins, it is eliminated. The only rule-based deal across the rope is a captain's bribe.
 
 ## Useful options
 

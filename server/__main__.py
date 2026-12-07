@@ -12,8 +12,12 @@ from .director import Director
 
 def main():
     p = argparse.ArgumentParser(description="Agentic Squid Game server")
-    p.add_argument("--roster", default=None, help="agents file (only read the FIRST time a tournament starts)")
-    p.add_argument("--tournament", default="spartan", help="tournament name; files go to tournaments/<name>/")
+    p.add_argument("--roster", default="agents.json", help="agents file (read when a new round starts)")
+    p.add_argument("--tournament", default="spartan",
+                   help="tournament name; new rounds go to tournaments/<name>/, <name>-2, <name>-3, ...")
+    p.add_argument("--mode", choices=["new", "resume", "replay", "replay-latest"], default="new",
+                   help="new (default): always start a fresh round, never touching old ones; "
+                        "resume: continue the newest unfinished round of this name; replay: view a saved tournament")
     p.add_argument("--tournaments-dir", default="tournaments")
     p.add_argument("--players", type=int, default=None, help="use only the first N agents from the roster file")
     p.add_argument("--host", default="127.0.0.1", help="localhost only by default")
@@ -31,7 +35,24 @@ def main():
     director = Director(args)
     print(f"[server] UI:     http://{args.host}:{args.port}/")
     print(f"[server] Agents: ws://{args.host}:{args.port}/ws/agent")
-    uvicorn.run(create_app(director), host=args.host, port=args.port, log_level="warning", ws_max_size=8 * 2**20)
+    app = create_app(director)
+    config = uvicorn.Config(app, host=args.host, port=args.port, log_level="warning", ws_max_size=8 * 2**20)
+    server = _Server(config, app)
+    server.run()
+
+
+class _Server(uvicorn.Server):
+    """On Ctrl+C, first tell every agent to close, then shut down as usual."""
+
+    def __init__(self, config, app):
+        super().__init__(config)
+        self._app = app
+
+    def handle_exit(self, sig, frame):
+        notify = getattr(self._app.state, "notify_shutdown", None)
+        if notify and not self.should_exit:
+            notify()
+        super().handle_exit(sig, frame)
 
 
 if __name__ == "__main__":

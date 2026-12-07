@@ -28,12 +28,37 @@ function updateReplayUI() {
   $("rp-live").hidden = !RP.active;
 }
 
-function seekReplay(targetIdx) {
+/* function seekReplay(targetIdx) {
   if (!RP.frames.length) return;
   RP.active = true;
   targetIdx = Math.max(0, Math.min(RP.frames.length - 1, targetIdx));
   feedEl.innerHTML = ""; S.seq = 0; S.lastPhase = null;
   for (let i = 0; i <= targetIdx; i++) applyFrame(RP.frames[i]);
+  RP.idx = targetIdx;
+  scrollFeed(true);
+  updateReplayUI();
+} */
+
+function seekReplay(targetIdx) {
+  if (!RP.frames.length) return;
+  RP.active = true;
+  targetIdx = Math.max(0, Math.min(RP.frames.length - 1, targetIdx));
+  let v = null, h = null, r = null, p = null;
+  const evs = [];
+  for (let i = 0; i <= targetIdx; i++) {
+    const f = RP.frames[i];
+    if (f.type === "view") v = f.view;
+    else if (f.type === "header") h = f.header;
+    else if (f.type === "roster") r = f.roster;
+    else if (f.type === "phases") p = f.phases;
+    else if (f.type === "event") evs.push(f.event);
+  }
+  if (r) setRoster(r);
+  if (p) setPhases(p);
+  if (h) setHeader(h);
+  if (v) S.view = v;
+  feedEl.innerHTML = ""; S.seq = 0; S.lastPhase = null;
+  for (const ev of evs.slice(-150)) addEvent(ev);
   RP.idx = targetIdx;
   scrollFeed(true);
   updateReplayUI();
@@ -57,12 +82,22 @@ function startReplay() {
     applyFrame(RP.frames[RP.idx]);
     scrollFeed(true);
     updateReplayUI();
-  }, Math.max(60, 420 / RP.speed));
+  }, Math.max(20, 120 / RP.speed));
 }
 
 $("rp-play").onclick = () => RP.playing ? stopReplayTimer() : startReplay();
-$("rp-prev").onclick = () => { stopReplayTimer(); seekReplay(RP.idx - 1); };
-$("rp-next").onclick = () => { stopReplayTimer(); seekReplay(RP.idx + 1); };
+$("rp-prev").onclick = () => {
+  stopReplayTimer();
+  let i = RP.idx - 1;
+  while (i > 0 && RP.frames[i].type === "event") i--;
+  seekReplay(i);
+};
+$("rp-next").onclick = () => {
+  stopReplayTimer();
+  let i = RP.idx + 1;
+  while (i < RP.frames.length - 1 && RP.frames[i].type === "event") i++;
+  seekReplay(i);
+};
 $("rp-slider").oninput = e => { stopReplayTimer(); seekReplay(Number(e.target.value)); };
 $("rp-speed").onclick = () => {
   RP.speed = RP.speed === 1 ? 2 : RP.speed === 2 ? 4 : 1;

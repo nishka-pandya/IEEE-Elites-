@@ -26,17 +26,17 @@
     </header>
 
     <main>
-      <section id="stage">
-        <div id="board-wrap"><canvas id="board" width="880" height="620"></canvas></div>
-        <div id="replay-bar">
-          <button id="rp-play" title="Play / Pause Replay">▶ Replay</button>
-          <button id="rp-prev" title="Step Backward">⏮</button>
-          <button id="rp-next" title="Step Forward">⏭</button>
-          <input id="rp-slider" type="range" min="0" max="0" value="0">
-          <span id="rp-pos">0 / 0</span>
-          <button id="rp-speed" title="Playback Speed">1x</button>
-          <button id="rp-live" hidden title="Jump back to Live / End">● Live</button>
-          <button id="rp-new" hidden title="Play another tournament with the same agents (starting personalities, fresh memory)">↻ New tournament</button>
+      <section id="stage" style="position:relative;">
+        <canvas id="board" width="880" height="620"></canvas>
+        <div id="replay-bar" style="position:absolute;top:10px;right:12px;z-index:20;display:flex;align-items:center;gap:6px;padding:5px 10px;background:rgba(22,22,32,0.92);border:1px solid #323246;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,0.45);font-size:11px;backdrop-filter:blur(4px);">
+          <button id="rp-play" style="background:#249f9c;color:#fff;font-weight:bold;border:1px solid #323246;border-radius:4px;padding:3px 8px;cursor:pointer;white-space:nowrap;" title="Play / Pause Replay">▶ Replay</button>
+          <button id="rp-prev" style="background:#1e1e2c;color:#e1e1eb;border:1px solid #323246;border-radius:4px;padding:3px 6px;cursor:pointer;" title="Step Backward">⏮</button>
+          <button id="rp-next" style="background:#1e1e2c;color:#e1e1eb;border:1px solid #323246;border-radius:4px;padding:3px 6px;cursor:pointer;" title="Step Forward">⏭</button>
+          <input id="rp-slider" type="range" min="0" max="0" value="0" style="width:110px;accent-color:#ed1b76;">
+          <span id="rp-pos" style="color:#b8b8cc;min-width:58px;text-align:right;white-space:nowrap;">0 / 0</span>
+          <button id="rp-speed" style="background:#1e1e2c;color:#e1e1eb;border:1px solid #323246;border-radius:4px;padding:3px 6px;cursor:pointer;" title="Playback Speed">1x</button>
+          <button id="rp-live" style="background:#1e1e2c;color:#3cdc78;font-weight:bold;border:1px solid #323246;border-radius:4px;padding:3px 6px;cursor:pointer;white-space:nowrap;" hidden title="Jump back to Live / End">● Live</button>
+          <button id="rp-new" style="background:#ed1b76;color:#fff;font-weight:bold;border:1px solid #323246;border-radius:4px;padding:3px 8px;cursor:pointer;white-space:nowrap;" hidden title="Play another tournament with the same agents (starting personalities, fresh memory)">↻ New</button>
         </div>
         <div id="traits" class="overlay" hidden>
           <div class="overlay-head"><span>PERSONALITIES</span><button data-close>✕ <kbd>T</kbd></button></div>

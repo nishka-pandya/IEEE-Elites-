@@ -4,13 +4,13 @@ from __future__ import annotations
 from ..ctx import Ctx, clamp_int
 
 TRACK = 20
-MAX_TURNS = 15
+MAX_TURNS = 28
 MAX_STEP = 3
 SHOVE_RANGE = 1
 SHOVE_KNOCKBACK = 2
 SHOVED_SPOT = 0.5
 SHOVE_BOOST = 1
-CATCH = {0: 0.0, 1: 0.2, 2: 0.5, 3: 1.0}
+CATCH = {0: 0.0, 1: 0.05, 2: 0.25, 3: 0.60} #{0: 0.0, 1: 0.2, 2: 0.5, 3: 1.0}
 
 RULES = """RED LIGHT, GREEN LIGHT (turn-based, with bumping). There is no talking in this game.
 - The track is {TRACK} cells long. Everyone starts at cell 0. Reach cell {TRACK} within {MAX_TURNS} turns or you are eliminated.
@@ -65,6 +65,15 @@ async def play(ctx: Ctx, players: list, slots: int | None = None) -> list[str]:
                          for a in players)
         nb = near(me)
         rank = 1 + sum(1 for a in active() if a is not me and target[a] > target[me])
+        idle = max(0, turns_left - -(-need // MAX_STEP))   # turns you could skip entirely
+        wait_note = (
+            f"WAITING: 0 steps can never get you spotted on red (unless someone bumps you). "
+            f"If you moved 3 steps on every other turn, you could stand still for up to {idle} "
+            f"of the {turns_left} remaining turns and still reach the finish. "
+            + ("Every player has a finish slot, so waiting only costs time."
+               if slots >= len(players) else
+               "Finish slots are limited, so waiting can cost you a place.")
+        )
         return (f"TURN {st['turn']} of {MAX_TURNS} ({turns_left} turns left including this one).\n"
                 f"You are at cell {target[me]}; you need {need} more steps (max {MAX_STEP} per turn, so at least "
                 f"{-(-need // MAX_STEP)} more moving turns). To finish in time you must average "
@@ -74,6 +83,7 @@ async def play(ctx: Ctx, players: list, slots: int | None = None) -> list[str]:
                 f"POSITIONS:\n{rows}\n\n"
                 f"Players you can bump this turn (number, cell): {', '.join(f'{a.number} (cell {target[a]})' for a in nb) or 'nobody is close enough'}\n\n"
                 "WHAT HAPPENED SO FAR:\n" + ("\n".join(history[-10:]) or "(first turn)") + "\n\n"
+                f"{wait_note}\n\n"
                 f"Secretly choose your steps (0-{MAX_STEP}) and who to bump in the `shove` field (player number, or 0 for nobody).")
 
     ui.set_header(title="RED LIGHT, GREEN LIGHT", banner=f"{len(players)} players line up", sub="No talking.")

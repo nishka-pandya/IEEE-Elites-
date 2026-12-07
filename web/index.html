@@ -42,12 +42,47 @@
           <table id="traits-table"></table>
           <p class="hint">Live sliders (agents ,ay adjust ±1 after Homeroom). 0–3 low · 4–6 medium · 7–10 high.</p>
         </div>
+        <div id="setup-modal" class="overlay" hidden>
+          <div class="overlay-head"><span>PRE-GAME SETUP &amp; REPLAYS</span><button id="setup-close">✕</button></div>
+          <div style="display:flex;gap:8px;margin:12px 0;">
+            <button id="tab-new" class="on" style="flex:1;padding:8px;background:#249f9c;color:#fff;font-weight:bold;border:1px solid #323246;border-radius:4px;cursor:pointer;">New Tournament Run</button>
+            <button id="tab-replay" style="flex:1;padding:8px;background:#1e1e2c;color:#e1e1eb;font-weight:bold;border:1px solid #323246;border-radius:4px;cursor:pointer;">Load Previous Replay</button>
+          </div>
+
+          <div id="pane-new" style="display:grid;gap:10px;font-size:13px;">
+            <label>Tournament Name <input id="cfg-name" value="live_showcase" style="width:100%;padding:6px;background:#0e0e14;color:#e1e1eb;border:1px solid #323246;"></label>
+            <label>Number of Players (4–12) <input id="cfg-players" type="number" min="4" max="12" value="8" style="width:100%;padding:6px;background:#0e0e14;color:#e1e1eb;border:1px solid #323246;"></label>
+            <label>Homeroom Interaction Rounds (2–6) <input id="cfg-hr-rounds" type="number" min="2" max="6" value="5" style="width:100%;padding:6px;background:#0e0e14;color:#e1e1eb;border:1px solid #323246;"></label>
+            <label>Simulation Speed
+              <select id="cfg-speed" style="width:100%;padding:6px;background:#0e0e14;color:#e1e1eb;border:1px solid #323246;">
+                <option value="1">1x (Presentation Pace)</option>
+                <option value="2">2x (Fast)</option>
+                <option value="4">4x (Quick Test)</option>
+              </select>
+            </label>
+            <label>Secret Visibility
+              <select id="cfg-privacy" style="width:100%;padding:6px;background:#0e0e14;color:#e1e1eb;border:1px solid #323246;">
+                <option value="private">Keep Private to Involved Agents &amp; Spectator</option>
+                <option value="reveal">Publish Secrets After Each Phase</option>
+              </select>
+            </label>
+            <button id="btn-start-new" style="padding:10px;background:#ed1b76;color:#fff;font-weight:bold;border:none;border-radius:4px;cursor:pointer;">Start New Tournament</button>
+          </div>
+
+          <div id="pane-replay" style="display:none;gap:10px;font-size:13px;">
+            <label>Saved Tournaments
+              <select id="cfg-replay-list" style="width:100%;padding:6px;background:#0e0e14;color:#e1e1eb;border:1px solid #323246;"></select>
+            </label>
+            <button id="btn-load-replay" style="padding:10px;background:#249f9c;color:#fff;font-weight:bold;border:none;border-radius:4px;cursor:pointer;">Load Saved Replay</button>
+          </div>
+        </div>
       </section>
 
       <aside id="feed-panel">
         <div class="feed-head">
           <span>LIVE FEED</span>
           <div class="toggles">
+            <button id="t-setup" title="Pre-Game Setup / Load Replay">⚙ Setup</button>
             <button id="t-reason" class="on" title="Confessionals (R)">🎥 <kbd>R</kbd></button>
             <button id="t-private" class="on" title="Private channels: team chat, bribes, DMs, mingles (P)">🔒 <kbd>P</kbd></button>
             <button id="t-traits" title="Personality table (T)">☰ <kbd>T</kbd></button>

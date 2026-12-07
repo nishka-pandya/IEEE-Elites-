@@ -224,5 +224,50 @@ function frame() {
   try { draw(g, S.view, S.roster); } catch (err) { console.error(err); txt(g, "view error: " + err.message, 20, 30, { color: C.red }); }
   requestAnimationFrame(frame);
 }
+
+// ------------------------------------------------------------------ Pre-Game Setup & Replay Loader
+async function openSetupModal() {
+  $("setup-modal").hidden = false;
+  try {
+    const r = await (await fetch("/api/tournaments")).json();
+    const sel = $("cfg-replay-list");
+    sel.innerHTML = (r.tournaments || []).map(t => `<option value="${esc(t.name)}">${esc(t.name)}${t.finished ? " (completed)" : " (in progress)"}</option>`).join("")
+      || `<option value="">No saved runs found</option>`;
+  } catch (e) {}
+}
+$("t-setup").onclick = openSetupModal;
+$("setup-close").onclick = () => { $("setup-modal").hidden = true; };
+$("tab-new").onclick = () => { $("pane-new").style.display = "grid"; $("pane-replay").style.display = "none"; $("tab-new").style.background = "#249f9c"; $("tab-replay").style.background = "#1e1e2c"; };
+$("tab-replay").onclick = () => { $("pane-new").style.display = "none"; $("pane-replay").style.display = "grid"; $("tab-replay").style.background = "#249f9c"; $("tab-new").style.background = "#1e1e2c"; };
+
+$("btn-start-new").onclick = async () => {
+  await fetch("/api/setup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode: "new",
+      tournament: $("cfg-name").value.trim() || "live_showcase",
+      players: Number($("cfg-players").value) || 8,
+      homeroom_rounds: Number($("cfg-hr-rounds").value) || 5,
+      speed: Number($("cfg-speed").value) || 1,
+      hide_secrets: $("cfg-privacy").value === "private",
+    }),
+  });
+  $("setup-modal").hidden = true;
+};
+
+$("btn-load-replay").onclick = async () => {
+  const name = $("cfg-replay-list").value;
+  if (!name) return;
+  await fetch("/api/setup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode: "replay", tournament: name }),
+  });
+  $("setup-modal").hidden = true;
+};
+
+fetch("/api/state").then(r => r.json()).then(st => { if (st && st.ready === false) openSetupModal(); }).catch(() => {});
+
 connect();
 requestAnimationFrame(frame);

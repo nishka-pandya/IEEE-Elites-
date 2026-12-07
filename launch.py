@@ -114,8 +114,24 @@ def main():
     server = subprocess.Popen(server_cmd, cwd=ROOT)
     procs = []
     try:
+        if "--setup" in server_extra and not args.no_browser:
+            webbrowser.open(url)
+            print(f"\nPre-Game Setup open in browser: {url}\nChoose 'New Run' or 'Load Replay' in the browser UI...\n")
         state = wait_for_server(url, server)
+        while not state.get("ready", True):
+            time.sleep(0.5)
+            state = wait_for_server(url, server)
         agents = state["roster"]
+        st_path = os.path.join(ROOT, "tournaments", state.get("tournament", args.tournament), "state.json")
+        if os.path.exists(st_path):
+            try:
+                with open(st_path, encoding="utf-8") as f:
+                    if json.load(f).get("next_phase", 0) >= 5:
+                        print("Loaded finished replay! Use the browser Replay Bar (▶ Replay / Slider) to watch.")
+                        server.wait()
+                        return
+            except Exception:
+                pass
         print(f"Server is up. Opening {len(agents)} agent terminal(s)...")
         os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
         env_file = os.path.join(ROOT, "tournaments", args.tournament, ".agent_env")

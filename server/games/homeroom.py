@@ -411,6 +411,11 @@ async def play(ctx: Ctx, players: list, label: str, rounds: int = 5) -> list[str
         out += lines or ["  (nobody did anything)"]
     out.append("GROUPS AT THE END (they carry over and decide Tug of War teams):")
     out += [f"  {g['id']}: {', '.join(ids[m].label for m in g['members'] if m in ids)}" for g in final_groups] or ["  none formed"]
+    if ctx.reveal:
+        revealed = [f"  [{a.short}] {ln.strip()}" for a in players for ln in private_by_agent.get(a.id, [])]
+        if revealed:
+            out.append("PRIVATE INTERACTIONS REVEALED AFTER HOMEROOM:")
+            out += revealed
     if problems:
         out.append(f"({len(problems)} unusable agent replies were ignored.)")
     return out

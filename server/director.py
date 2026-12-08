@@ -73,6 +73,26 @@ def resolve_run(root: str, base: str, mode: str) -> str:
     return f"{base}-{n}"
 
 
+class SetupPlaceholder:
+    """Stands in for a Director while the browser's Pre-Game Setup is open. Nothing is created on disk."""
+    mode = "setup"
+    name = ""
+    finished = False
+    tdir = None
+
+    def __init__(self, args):
+        self.args = args
+        self.profiles = []
+        self.ui = Spectators(None)
+        self.hub = AgentHub([], args.deadline)
+        self.ui.set_header(phase="setup", title="PRE-GAME SETUP", banner="Create your players in the browser",
+                           sub="⚙ Setup → New Tournament: build up to 12 players, then press Start", can_restart=False)
+        self.ui.set_view({"type": "setup"})
+
+    async def run(self):
+        return
+
+
 class Director:
     def __init__(self, args, hub: AgentHub | None = None, ui: Spectators | None = None, profiles: list | None = None):
         self.args = args
@@ -204,6 +224,7 @@ class Director:
                 note = ("Teams were formed from homeroom groups, keeping allies together where the numbers allowed: " + "; ".join(
                     f"{g['id']} ({sh([m for m in g['members'] if m in self.agents])})" for g in ctx.groups.values())
                     if ctx.groups else "No homeroom groups formed, so teams were drawn at random.")
+                ctx.alliances.set_teams(teams, tug.TEAM_NAMES, splits)        # Alliances tab
                 if splits:
                     note += " SPLIT ACROSS THE ROPE (these former allies are opponents in this match): " + "; ".join(
                         f"{gid}: {sh(s0)} on {tug.TEAM_NAMES[0]} vs {sh(s1)} on {tug.TEAM_NAMES[1]}" for gid, s0, s1 in splits)

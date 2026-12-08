@@ -48,6 +48,7 @@ class AgentState:
         self.nickname = profile["name"]
         self.name = f"Player {self.short} ({self.nickname})"
         self.color = profile["color"]
+        self.icon = profile.get("icon", "smiley")
         self.traits = dict(profile["traits"])
         self.initial_traits = dict(profile["traits"])
         self.personality = describe(self.traits)
@@ -65,8 +66,8 @@ class AgentState:
 
     def to_public(self) -> dict:
         return {"id": self.id, "number": self.number, "short": self.short, "name": self.nickname,
-                "color": self.color, "traits": self.traits, "status": self.status, "alive": self.alive,
-                "eliminated_in": self.eliminated_in}
+                "color": self.color, "icon": self.icon, "traits": self.traits, "status": self.status,
+                "alive": self.alive, "eliminated_in": self.eliminated_in}
 
     def to_state(self) -> dict:
         return {"alive": self.alive, "status": self.status, "eliminated_in": self.eliminated_in,
@@ -86,6 +87,7 @@ class Ctx:
         self.groups: dict = {}          # homeroom groups, persist between homerooms
         self.pot = 0
         self.phase_title = ""
+        self.alliances = AllianceTracker(self)
 
     # ------------------------------------------------------------------ helpers
     def alive(self) -> list[AgentState]:
@@ -191,3 +193,80 @@ def clamp_int(v, lo, hi, default):
 
 def traits_line(a: AgentState) -> str:
     return traits_short(a.traits)
+
+
+class AllianceTracker:
+    """Keeps the story of every alliance for the spectator UI's Alliances tab.
+
+    The homeroom code only knows the groups as they are *now*; the tracker compares each new
+    snapshot with the previous one to record who formed, joined, left or was eliminated, and when.
+    It also keeps the agents' private ally/enemy marks and the Tug of War teams (spectators only)."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.groups: dict = {}            # gid -> {id, members, former, status, formed, events}
+        self.events: list[dict] = []      # chronological, for the timeline
+        self.marks: dict = {}             # agent id -> {target id: stance}
+        self.teams: dict | None = None    # Tug of War teams + split alliances
+        self._last: dict = {}             # gid -> set(members), previous snapshot
+
+    def _when(self, rnd=None) -> dict:
+        return {"phase": self.ctx.phase_title, "round": rnd}
+
+    def _log(self, gid, kind, who, text, rnd=None):
+        e = {"gid": gid, "kind": kind, "who": list(who), "text": text, **self._when(rnd)}
+        self.events.append(e)
+        if gid in self.groups:
+            self.groups[gid]["events"].append(e)
+
+    def update_groups(self, groups: dict, rnd=None):
+        """Call with the homeroom's current groups ({gid: {"members": [...]}}) whenever they may have changed."""
+        alive = {a.id for a in self.ctx.alive()}
+        now = {gid: set(g.get("members", [])) for gid, g in (groups or {}).items()}
+        for gid, members in now.items():
+            old = self._last.get(gid)
+            if gid not in self.groups:
+                self.groups[gid] = {"id": gid, "members": [], "former": [], "status": "active",
+                                    "formed": self._when(rnd), "events": []}
+            g = self.groups[gid]
+            if old is None:
+                g["status"], g["formed"] = "active", self._when(rnd)
+                self._log(gid, "formed", sorted(members), f"{gid} formed", rnd)
+            else:
+                for m in sorted(members - old):
+                    self._log(gid, "joined", [m], f"joined {gid}", rnd)
+                for m in sorted(old - members):
+                    kind = "eliminated" if m not in alive else "left"
+                    self._log(gid, kind, [m], f"{'eliminated from' if kind == 'eliminated' else 'left'} {gid}", rnd)
+            g["members"] = sorted(members)
+            g["former"] = sorted(set(g["former"]) | (old or set()) - members)
+        for gid, old in self._last.items():
+            if gid not in now and gid in self.groups and self.groups[gid]["status"] == "active":
+                self.groups[gid]["status"] = "dissolved"
+                self.groups[gid]["former"] = sorted(set(self.groups[gid]["former"]) | old)
+                self.groups[gid]["members"] = []
+                self._log(gid, "dissolved", sorted(old), f"{gid} dissolved", rnd)
+        self._last = now
+        self.publish()
+
+    def update_marks(self, agent_marks: dict):
+        """agent id -> {target id: {"stance": ...}} (the agents' private marks)."""
+        self.marks = {aid: {t: (m.get("stance") if isinstance(m, dict) else m) for t, m in (ms or {}).items()}
+                      for aid, ms in agent_marks.items()}
+        self.publish()
+
+    def set_teams(self, teams: list, names, splits: list):
+        self.teams = {"names": list(names), "sides": [[a.id for a in t] for t in teams],
+                      "splits": [{"gid": gid, "sides": [s0, s1]} for gid, s0, s1 in splits],
+                      "phase": self.ctx.phase_title}
+        for gid, s0, s1 in splits:
+            self._log(gid, "split", s0 + s1, f"{gid} split across the rope", None)
+        self.publish()
+
+    def payload(self) -> dict:
+        return {"groups": list(self.groups.values()), "events": self.events[-200:], "marks": self.marks,
+                "teams": self.teams}
+
+    def publish(self):
+        if hasattr(self.ctx.ui, "set_alliances"):
+            self.ctx.ui.set_alliances(self.payload())

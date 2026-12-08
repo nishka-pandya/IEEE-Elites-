@@ -15,17 +15,22 @@ The **same agents** play every phase. They're built once from the frozen roster 
 
 ```bat
 set ANTHROPIC_API_KEY=sk-ant-...
-run.bat launch.py --roster agents.json --tournament spartan
+run.bat launch.py
 ```
 
-This:
-- starts the server in this window
-- opens **one terminal per agent**, each showing its decisions and confessionals live
-- opens the spectator UI at http://127.0.0.1:8765
+This starts the server and opens the spectator UI at http://127.0.0.1:8765 on the **PLAYER SELECT** screen:
 
-**Free test run** (no API calls; agents play the server's suggested moves): `run.bat launch.py --tournament test --mock`
+1. **Build your cast (2–12 players).** Click **+ Add player**, or **🎲 Generate N random** (N from 2 to 11), or **Example cast** (loads `agents.json`). Click a card to edit it on the right: face (18 cartoon faces), colour, name, player number, and one slider per trait. Each slider shows the exact behaviour line that value gives the agent (low / mid / high). Your draft is remembered by the browser.
+2. **Match settings** along the bottom: tournament name, homeroom rounds, speed, secrets, **Brains** (Claude Haiku, or Mock for a free test) and thinking.
+3. **START GAME ▶.** The server freezes the roster and starts **one agent process per player** (in its own terminal; `--no-terminals` runs them in the background with logs in `logs/`). They connect and the games begin.
 
-**Mac/Linux:** `./setup_env.sh`, then `source .venv/bin/activate`, `export ANTHROPIC_API_KEY=...` and `python launch.py --roster agents.json --tournament spartan`.
+Open the creator again any time with **⚙ Setup**. Starting while a tournament is still running asks first, then stops the old agents.
+
+**Free test run** (no API calls): choose **Mock** under Brains, or start with `run.bat launch.py --mock` so Mock is preselected.
+
+**Skip the creator:** `run.bat launch.py --roster agents.json --tournament spartan` starts straight from a JSON file, as before.
+
+**Mac/Linux:** `./setup_env.sh`, then `source .venv/bin/activate`, `export ANTHROPIC_API_KEY=...` and `python launch.py`.
 
 ## How it fits together
 
@@ -34,7 +39,8 @@ This:
 | `server/` | Owns the game. Holds all state and memory, applies the rules, decides what each agent may see, writes the records. Listens on **localhost only**. |
 | `agent/` | One process per agent: connects, receives a decision request (system prompt + situation + exactly one tool), asks **Claude Haiku** (`claude-haiku-5-5`), sends the tool input back. |
 | `web/` | Spectator UI (HTML/CSS/JS, no build step). Draws what the server streams. |
-| `launch.py` | Starts the server, opens the agent terminals and the browser. |
+| `server/spawner.py` | Starts (and stops) one agent process per player when a tournament begins. |
+| `launch.py` | Starts the server and opens the browser. The server starts the agents. |
 
 **Protocol** (JSON over WebSocket):
 - **Agent → server:** `hello`, then `response {req_id, input}`.
@@ -45,7 +51,8 @@ If an agent misses its deadline (default 90 s, `--deadline`), the server uses a 
 ## Personalities (bookkeeping)
 
 - **9 traits, 0–10:** kindness, foresight, confidence, leadership, trust (personality); friendly, sarcasm, openness, pedantic (communication). Each value becomes a low (0–3), **medium (4–6)** or high (7–10) behaviour line in `server/traits.py`. Games and homerooms use the same text.
-- **Frozen roster:** the first time a tournament starts, `agents.json` is frozen into `tournaments/<name>/roster.json` with a SHA-256 hash. The server checks the hash before every phase and refuses to continue if it changed.
+- **Where they come from:** the player creator in the browser (or `--roster agents.json`). Each player has a name, number (1–999, unique), colour, face icon and the 9 trait values.
+- **Frozen roster:** the first time a tournament starts, the cast is frozen into `tournaments/<name>/roster.json` with a SHA-256 hash. The server checks the hash before every phase and refuses to continue if it changed.
 - **Personality vs memory:** personality never changes. Memory (private notes, homeroom marks, mingle conversations, groups) changes as the tournament goes on, and is saved in `tournaments/<name>/state.json`.
 
 ## Tournament rules in brief
@@ -92,11 +99,20 @@ An agent window only stays open ("Press Enter to close") if that agent stopped b
 - **Teams keep allies together.** Of all even splits, the server picks the one that keeps the most allies on the same side: homeroom groups count most, then private "ally" marks, and "enemy" marks push players apart.
 - **When an alliance has to be split** (e.g. a group of 3 in a 4-player match), the announcement lists it. Each agent is told plainly which allies are on its team and which are now on the **enemy** team, and that those former allies are opponents for the match: if their team wins, it is eliminated. The only rule-based deal across the rope is a captain's bribe.
 
+## Alliances tab
+
+Click **🤝 Alliances** next to ⚙ Setup (key **A**). It shows, live and in replays:
+- **Groups:** every homeroom group with its members' faces, when it formed, who joined, left or was eliminated, and whether it dissolved. Group colours match the homeroom board.
+- **Tug of War teams:** both sides, and any alliance that was split across the rope.
+- **Private trust marks:** a grid of who marked whom as ally / neutral / enemy (gold outline = mutual allies). Only the marking agent and spectators can see these.
+- **Timeline** of every alliance change.
+
 ## Useful options
 
 | Where | Option | What it does |
 |---|---|---|
-| launch.py | `--mock` | free test run |
+| launch.py | `--roster FILE` | skip the player creator and use a JSON cast |
+| launch.py | `--mock` | preselect Mock brains (free test run) |
 | launch.py | `--debug` | agents write full API transcripts to `logs/` |
 | launch.py | `--thinking` | turn on Haiku's thinking (shown after `[thinking]`) |
 | launch.py | `--model ID` | use another model |
@@ -110,9 +126,9 @@ An agent window only stays open ("Press Enter to close") if that agent stopped b
 | server | `--history-chars 24000` | how much of the record agents read |
 | server | `--seed N` | reproducible randomness |
 
-You can also run the pieces by hand: `python -m server --roster agents.json --tournament x`, then in other terminals `python -m agent --id 218`.
+You can also run the pieces by hand: `python -m server --roster agents.json --tournament x --no-spawn`, then in other terminals `python -m agent --id 218`.
 
-**UI keys:** **R** confessionals · **P** private channels (team chat, bribes, DMs, mingles) · **T** personality table.
+**UI keys:** **R** confessionals · **P** private channels (team chat, bribes, DMs, mingles) · **T** personality table · **A** alliances · **Esc** closes the player creator.
 
 ## Homeroom code (from the homeroom team)
 

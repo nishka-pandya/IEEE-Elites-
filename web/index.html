@@ -43,39 +43,10 @@
           <table id="traits-table"></table>
           <p class="hint">Live sliders (agents may adjust ±1 after Homeroom). 0–3 low · 4–6 medium · 7–10 high.</p>
         </div>
-        <div id="setup-modal" class="overlay" hidden>
-          <div class="overlay-head"><span>PRE-GAME SETUP &amp; REPLAYS</span><button id="setup-close">✕</button></div>
-          <div style="display:flex;gap:8px;margin:12px 0;">
-            <button id="tab-new" class="on" style="flex:1;padding:8px;background:#249f9c;color:#fff;font-weight:bold;border:1px solid #323246;border-radius:4px;cursor:pointer;">New Tournament Run</button>
-            <button id="tab-replay" style="flex:1;padding:8px;background:#1e1e2c;color:#e1e1eb;font-weight:bold;border:1px solid #323246;border-radius:4px;cursor:pointer;">Load Previous Replay</button>
-          </div>
-
-          <div id="pane-new" style="display:grid;gap:10px;font-size:13px;">
-            <label>Tournament Name <input id="cfg-name" value="live_showcase" style="width:100%;padding:6px;background:#0e0e14;color:#e1e1eb;border:1px solid #323246;"></label>
-            <label>Number of Players (4–12) <input id="cfg-players" type="number" min="4" max="12" value="8" style="width:100%;padding:6px;background:#0e0e14;color:#e1e1eb;border:1px solid #323246;"></label>
-            <label>Homeroom Interaction Rounds (2–6) <input id="cfg-hr-rounds" type="number" min="2" max="6" value="5" style="width:100%;padding:6px;background:#0e0e14;color:#e1e1eb;border:1px solid #323246;"></label>
-            <label>Simulation Speed
-              <select id="cfg-speed" style="width:100%;padding:6px;background:#0e0e14;color:#e1e1eb;border:1px solid #323246;">
-                <option value="1">1x (Presentation Pace)</option>
-                <option value="2">2x (Fast)</option>
-                <option value="4">4x (Quick Test)</option>
-              </select>
-            </label>
-            <label>Secret Visibility
-              <select id="cfg-privacy" style="width:100%;padding:6px;background:#0e0e14;color:#e1e1eb;border:1px solid #323246;">
-                <option value="private">Keep Private to Involved Agents &amp; Spectator</option>
-                <option value="reveal">Publish Secrets After Each Phase</option>
-              </select>
-            </label>
-            <button id="btn-start-new" style="padding:10px;background:#ed1b76;color:#fff;font-weight:bold;border:none;border-radius:4px;cursor:pointer;">Start New Tournament</button>
-          </div>
-
-          <div id="pane-replay" style="display:none;gap:10px;font-size:13px;">
-            <label>Saved Tournaments
-              <select id="cfg-replay-list" style="width:100%;padding:6px;background:#0e0e14;color:#e1e1eb;border:1px solid #323246;"></select>
-            </label>
-            <button id="btn-load-replay" style="padding:10px;background:#249f9c;color:#fff;font-weight:bold;border:none;border-radius:4px;cursor:pointer;">Load Saved Replay</button>
-          </div>
+        <div id="alliances" class="overlay" hidden>
+          <div class="overlay-head"><span>🤝 ALLIANCES</span><button data-close-alliances>✕ <kbd>A</kbd></button></div>
+          <div id="al-summary" class="al-summary"></div>
+          <div id="al-body"></div>
         </div>
       </section>
 
@@ -83,7 +54,8 @@
         <div class="feed-head">
           <span>LIVE FEED</span>
           <div class="toggles">
-            <button id="t-setup" title="Pre-Game Setup / Load Replay">⚙ Setup</button>
+            <button id="t-setup" title="Create players / start a tournament / load a replay">⚙ Setup</button>
+            <button id="t-alliances" title="Alliances, Tug of War teams and private trust marks (A)">🤝 Alliances</button>
             <button id="t-reason" class="on" title="Confessionals (R)">🎥 <kbd>R</kbd></button>
             <button id="t-private" class="on" title="Private channels: team chat, bribes, DMs, mingles (P)">🔒 <kbd>P</kbd></button>
             <button id="t-traits" title="Personality table (T)">☰ <kbd>T</kbd></button>
@@ -96,7 +68,86 @@
 
     <footer id="roster"></footer>
   </div>
+
+  <!-- ================================================================ PLAYER CREATOR (pre-game setup) -->
+  <div id="setup-modal" class="creator" hidden>
+    <div class="cr-head">
+      <div class="cr-title"><span class="shapes"><span class="circle"></span><span class="triangle"></span><span class="square"></span></span> PLAYER SELECT</div>
+      <div class="cr-tabs">
+        <button id="tab-new" class="on">New Tournament</button>
+        <button id="tab-replay">Load Previous Replay</button>
+      </div>
+      <button id="setup-close" class="cr-close" title="Close (Esc)">✕</button>
+    </div>
+
+    <div id="pane-new" class="cr-pane">
+      <section class="cr-cast">
+        <div class="cr-toolbar">
+          <span class="cr-count"><b id="cast-count">0</b> / <span id="cast-max">12</span> players</span>
+          <span class="cr-sp"></span>
+          <label class="cr-rand">🎲 Generate <input id="rand-n" type="number" min="2" max="11" value="8"> random</label>
+          <button id="btn-random" class="btn gold">Go</button>
+          <button id="btn-presets" class="btn">Example cast</button>
+          <button id="btn-clear" class="btn ghost">Clear</button>
+        </div>
+        <div id="cast-grid" class="cast-grid"></div>
+      </section>
+
+      <section id="editor" class="cr-editor">
+        <div class="ed-top">
+          <div class="ed-preview">
+            <canvas id="ed-face" width="132" height="132"></canvas>
+            <div id="ed-badge" class="ed-badge">#000</div>
+          </div>
+          <div class="ed-ident">
+            <label>Name <span class="row"><input id="ed-name" maxlength="24"><button id="ed-name-rand" class="btn icon" title="Random name">🎲</button></span></label>
+            <label>Player number <input id="ed-number" type="number" min="1" max="999"></label>
+            <div class="ed-label">Colour</div>
+            <div id="ed-colors" class="swatches"></div>
+          </div>
+        </div>
+        <div class="ed-label">Face</div>
+        <div id="ed-icons" class="icon-picker"></div>
+        <div class="ed-sliders">
+          <div><div class="ed-group gold">PERSONALITY</div><div id="ed-personality"></div></div>
+          <div><div class="ed-group teal">COMMUNICATION</div><div id="ed-communication"></div></div>
+        </div>
+        <div class="ed-actions">
+          <button id="ed-randomize" class="btn">🎲 Re-roll this player</button>
+          <button id="ed-delete" class="btn danger">🗑 Remove</button>
+        </div>
+      </section>
+
+      <footer class="cr-settings">
+        <label>Tournament <input id="cfg-name" value="showcase"></label>
+        <label>Homeroom rounds <input id="cfg-hr-rounds" type="number" min="2" max="6" value="5"></label>
+        <label>Speed
+          <select id="cfg-speed"><option value="1">1x presentation</option><option value="2">2x fast</option><option value="4">4x quick test</option></select>
+        </label>
+        <label>Secrets
+          <select id="cfg-privacy"><option value="private">kept private</option><option value="reveal">revealed after each phase</option></select>
+        </label>
+        <label>Brains
+          <select id="cfg-brain"><option value="haiku">Claude Haiku</option><option value="mock">Mock (no API)</option></select>
+        </label>
+        <label class="chk"><input id="cfg-thinking" type="checkbox"> thinking</label>
+        <span id="setup-error" class="cr-error"></span>
+        <button id="btn-start-new" class="btn start">START GAME ▶</button>
+      </footer>
+    </div>
+
+    <div id="pane-replay" class="cr-pane replay" hidden>
+      <div class="replay-box">
+        <label>Saved tournaments <select id="cfg-replay-list"></select></label>
+        <button id="btn-load-replay" class="btn start">Load saved replay ▶</button>
+        <p class="hint">Replays play back a finished (or stopped) run from its recorded events. No agents are started.</p>
+      </div>
+    </div>
+  </div>
+  <script src="/static/faces.js"></script>
   <script src="/static/views.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/alliances.js"></script>
+  <script src="/static/creator.js"></script>
 </body>
 </html>

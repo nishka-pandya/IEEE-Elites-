@@ -8,6 +8,11 @@ const C = {
 };
 const MONO = 'Consolas, Menlo, "DejaVu Sans Mono", monospace';
 const GROUP_COLORS = ["#f5c846", "#64dcdc", "#b478ff", "#ff8c46", "#5adc78", "#ff6496"];
+/* Same colour for the same group everywhere (board, legend, Alliances tab): picked from the group id number. */
+function groupColor(gid, i = 0) {
+  const n = parseInt(String(gid || "").replace(/\D/g, ""), 10);
+  return GROUP_COLORS[((isNaN(n) ? i : n - 1) % GROUP_COLORS.length + GROUP_COLORS.length) % GROUP_COLORS.length];
+}
 
 // ------------------------------------------------------------------ helpers
 function font(size, bold) { return `${bold ? "bold " : ""}${size}px ${MONO}`; }
@@ -36,6 +41,9 @@ function block(g, a, x, y, size, o = {}) {
   if (o.glow) { g.strokeStyle = o.glow; g.lineWidth = 2; roundRect(g, x - h - 4, y - h - 4, s + 8, s + 8, 5); g.stroke(); }
   g.fillStyle = o.dead ? shade(a.color, .25) : a.color; roundRect(g, x - h, y - h, s, s, 4); g.fill();
   g.strokeStyle = "#000"; g.lineWidth = 2; roundRect(g, x - h, y - h, s, s, 4); g.stroke();
+  if (a.icon && typeof drawFace === "function" && s >= 14) {
+    g.save(); if (o.dead) g.globalAlpha *= .45; drawFace(g, x, y, s * .86, a.icon); g.restore();
+  }
   if (o.dead) {
     g.strokeStyle = C.red; g.lineWidth = 3; g.beginPath();
     g.moveTo(x - h + 2, y - h + 2); g.lineTo(x + h - 2, y + h - 2); g.moveTo(x + h - 2, y - h + 2); g.lineTo(x - h + 2, y + h - 2); g.stroke();
@@ -70,7 +78,23 @@ function drawLobby(g, v, R) {
     txt(g, (a.name || "").slice(0, 16), cx, cy + 58, { font: font(11), color: C.dim, align: "center" });
     txt(g, on ? "READY" : "waiting…", cx, cy + 74, { font: font(10), color: on ? C.green : C.dim, align: "center" });
   });
-  txt(g, "Agents run in their own terminals and connect over WebSocket.", W / 2, H - 30, { font: font(12), color: C.dim, align: "center" });
+  txt(g, "The server starts one agent process per player; each connects over WebSocket.", W / 2, H - 30, { font: font(12), color: C.dim, align: "center" });
+}
+
+// ------------------------------------------------------------------ SETUP (before a tournament exists)
+function drawSetup(g, v, R) {
+  const A = animFor("setup"); A.t = (A.t || 0) + 1;
+  txt(g, "CREATE YOUR PLAYERS", W / 2, 120, { font: font(30, true), color: C.pink, align: "center" });
+  txt(g, "Open ⚙ Setup to build a cast of 2–12 agents, then start the games.", W / 2, 156, { font: font(14), color: C.dim, align: "center" });
+  const ids = (typeof FACES !== "undefined" ? FACES : []).map(f => f.id);
+  const cols = ["#ed1b76", "#249f9c", "#f5c846", "#b478ff", "#ff8c46", "#5adc78", "#64dcdc", "#ff6496", "#9b8cff"];
+  const n = Math.min(9, ids.length), sp = 78, x0 = W / 2 - ((n - 1) * sp) / 2;
+  for (let i = 0; i < n; i++) {
+    const id = ids[(i + Math.floor(A.t / 90)) % ids.length];
+    const y = 300 + Math.sin(A.t / 18 + i * .8) * 10;
+    block(g, { short: "", color: cols[i % cols.length], icon: id }, x0 + i * sp, y, 54, { label: false });
+  }
+  txt(g, "○ △ □", W / 2, 420, { font: font(26, true), color: "#3a3a4e", align: "center" });
 }
 
 // ------------------------------------------------------------------ RED LIGHT, GREEN LIGHT
@@ -155,7 +179,7 @@ function drawHomeroom(g, v, R) {
   // groups: dashed links + coloured rings
   const ring = {};
   (v.groups || []).forEach((gr, i) => {
-    const col = GROUP_COLORS[i % GROUP_COLORS.length];
+    const col = groupColor(gr.id, i);
     const pts = gr.members.map(center).filter(Boolean);
     g.save(); g.setLineDash([5, 5]); g.strokeStyle = col; g.lineWidth = 2; g.globalAlpha = .7; g.beginPath();
     pts.forEach((p, j) => j ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); if (pts.length > 2) g.closePath(); g.stroke(); g.restore();
@@ -198,7 +222,7 @@ function drawHomeroom(g, v, R) {
   if (!(v.groups || []).length) txt(g, "none yet", lx, ly, { font: font(12), color: C.dim });
   (v.groups || []).forEach((gr, i) => {
     const s = `${gr.id}: ${gr.members.map(m => (R[m] || UNKNOWN).short).join(" ")}`;
-    txt(g, s, lx, ly, { font: font(12, true), color: GROUP_COLORS[i % GROUP_COLORS.length] });
+    txt(g, s, lx, ly, { font: font(12, true), color: groupColor(gr.id, i) });
     lx += g.measureText(s).width + 22;
   });
   txt(g, `round ${v.round}/${v.max_rounds}`, W - 16, H - 18, { font: font(12), color: C.dim, align: "right" });
@@ -338,4 +362,4 @@ function drawResults(g, v, R) {
   });
 }
 
-const VIEWS = { lobby: drawLobby, rlgl: drawRLGL, homeroom: drawHomeroom, tug: drawTug, tower: drawTower, results: drawResults };
+const VIEWS = { setup: drawSetup, lobby: drawLobby, rlgl: drawRLGL, homeroom: drawHomeroom, tug: drawTug, tower: drawTower, results: drawResults };

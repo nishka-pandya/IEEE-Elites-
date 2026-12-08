@@ -268,8 +268,15 @@ async def play(ctx: Ctx, players: list, label: str, rounds: int = 5) -> list[str
             private_by_agent[a.id].append(f"  [Your Guess] Marked {t.short if t else '?'} as {event['args'].get('stance')}: {event['args'].get('reason', '')}")
         elif tool == 'move':
             rec_lines.append(f"  {a.short}: {d}")
+        if ok and tool in ("respond_to_alliance", "leave_group", "invite_to_group"):
+            ctx.alliances.update_groups(world.get("groups", {}), rnd=world.get("round"))     # Alliances tab
+        elif ok and tool == "mark_agent":
+            ctx.alliances.update_marks({aid: r.get("marks", {}) for aid, r in world["agents"].items()})
         push_view()
         await ctx.wait(0.25)
+
+    if ctx.groups:                      # groups carried in from the previous homeroom (minus eliminated players)
+        ctx.alliances.update_groups(groups, rnd=0)
 
     # ---------------------------------------------------------------- spawn phase
     ui.set_header(title=label, banner="Spawn: declare a spot, then pick one", sub="Lounge (open, crowded) · Kitchen (small, quiet)")
@@ -395,6 +402,8 @@ async def play(ctx: Ctx, players: list, label: str, rounds: int = 5) -> list[str
                 ctx.records.log_private_note(a.id, ln)
 
     ctx.groups = json.loads(json.dumps(world.get("groups", {}), default=str))
+    ctx.alliances.update_groups(ctx.groups, rnd=world.get("round"))
+    ctx.alliances.update_marks({a.id: a.marks for a in players})
     problems = world.get("llm_problems", [])
     final_groups = list(world.get("groups", {}).values())
     ui.event("system", f"{label} over. Groups: " + ("; ".join(f"{g['id']}: {', '.join(ids[m].short for m in g['members'] if m in ids)}"

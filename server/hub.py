@@ -132,6 +132,7 @@ class Spectators:
         self.header = {"title": "LOBBY", "banner": "", "sub": "", "pot": 0, "phase": "lobby"}
         self.roster: list[dict] = []
         self.phases: list[dict] = []
+        self.alliances: dict = {}
         self.recorder = recorder
         self.seq = 0
         self.frames: list[dict] =[]
@@ -142,14 +143,15 @@ class Spectators:
         self.feed, self.frames, self.seq = [], [], 0
         self.view = {"type": "lobby"}
         self.header = {"title": "LOBBY", "banner": "", "sub": "", "pot": 0, "phase": "lobby"}
-        self.roster, self.phases = [], []
+        self.roster, self.phases, self.alliances = [], [], {}
         self.recorder = recorder
         self._load_saved_frames()
         self._broadcast(self._snapshot())
 
     def _snapshot(self) -> dict:
         return {"type": "snapshot", "header": self.header, "view": self.view, "roster": self.roster,
-                "phases": self.phases, "feed": self.feed[-self.feed_keep:], "frames": self.frames}
+                "phases": self.phases, "alliances": self.alliances, "feed": self.feed[-self.feed_keep:],
+                "frames": self.frames}
 
     def _load_saved_frames(self):
         if not self.recorder or not getattr(self.recorder, "events_path", None):
@@ -182,6 +184,8 @@ class Spectators:
                 self.roster = fr["roster"]
             elif t == "phases":
                 self.phases = fr["phases"]
+            elif t == "alliances":
+                self.alliances = fr["alliances"]
 
     def _record_frame(self, msg: dict):
         frame = {"_frame": True, **msg}
@@ -246,6 +250,12 @@ class Spectators:
     def set_roster(self, roster: list[dict]):
         self.roster = roster
         msg = {"type": "roster", "roster": roster}
+        self._record_frame(msg)
+        self._broadcast(msg)
+
+    def set_alliances(self, alliances: dict):
+        self.alliances = alliances
+        msg = {"type": "alliances", "alliances": alliances}
         self._record_frame(msg)
         self._broadcast(msg)
 

@@ -1,7 +1,7 @@
 /* Spectator client: one WebSocket to the server, everything else is drawing. */
 "use strict";
 
-const S = { header: {}, view: { type: "lobby" }, roster: {}, rosterList: [], phases: [], seq: 0, lastPhase: null };
+const S = { header: {}, view: { type: "lobby" }, roster: {}, rosterList: [], phases: [], seq: 0, lastPhase: null, alliances: {} };
 const RP = { frames: [], idx: 0, playing: false, timer: null, speed: 1, active: false };
 const $ = id => document.getElementById(id);
 const canvas = $("board"), g = canvas.getContext("2d");
@@ -15,6 +15,7 @@ function applyFrame(msg) {
     case "header": setHeader(msg.header); break;
     case "roster": setRoster(msg.roster); break;
     case "phases": setPhases(msg.phases); break;
+    case "alliances": setAlliances(msg.alliances); break;
   }
 }
 
@@ -43,7 +44,7 @@ function seekReplay(targetIdx) {
   if (!RP.frames.length) return;
   RP.active = true;
   targetIdx = Math.max(0, Math.min(RP.frames.length - 1, targetIdx));
-  let v = null, h = null, r = null, p = null;
+  let v = null, h = null, r = null, p = null, al = null;
   const evs = [];
   for (let i = 0; i <= targetIdx; i++) {
     const f = RP.frames[i];
@@ -51,12 +52,14 @@ function seekReplay(targetIdx) {
     else if (f.type === "header") h = f.header;
     else if (f.type === "roster") r = f.roster;
     else if (f.type === "phases") p = f.phases;
+    else if (f.type === "alliances") al = f.alliances;
     else if (f.type === "event") evs.push(f.event);
   }
   if (r) setRoster(r);
   if (p) setPhases(p);
   if (h) setHeader(h);
   if (v) S.view = v;
+  setAlliances(al || {});
   feedEl.innerHTML = ""; S.seq = 0; S.lastPhase = null;
   for (const ev of evs.slice(-150)) addEvent(ev);
   RP.idx = targetIdx;
@@ -151,6 +154,7 @@ function handle(msg) {
     RP.active = false;
     feedEl.innerHTML = ""; S.seq = 0; S.lastPhase = null;
     setRoster(msg.roster); setHeader(msg.header); setPhases(msg.phases); S.view = msg.view;
+    setAlliances(msg.alliances || {});
     msg.feed.forEach(addEvent); scrollFeed(true);
     updateReplayUI();
     return;
@@ -178,8 +182,11 @@ const SHORT = { rlgl: "RED LIGHT", homeroom1: "HOMEROOM", tug: "TUG OF WAR", hom
 function setPhases(list) {
   S.phases = list || [];
   const ol = $("phases"); ol.innerHTML = "";
+  if (S.header.phase === "setup") {
+    const su = document.createElement("li"); su.textContent = "SETUP"; su.className = "live"; ol.appendChild(su);
+  }
   const lobby = document.createElement("li"); lobby.textContent = "LOBBY";
-  lobby.className = S.header.phase === "lobby" ? "live" : "done"; ol.appendChild(lobby);
+  lobby.className = S.header.phase === "lobby" ? "live" : S.header.phase === "setup" ? "next" : "done"; ol.appendChild(lobby);
   S.phases.forEach(p => { const li = document.createElement("li"); li.textContent = SHORT[p.slug] || p.title; li.className = p.status; ol.appendChild(li); });
   const res = document.createElement("li"); res.textContent = "RESULTS";
   res.className = S.header.phase === "results" ? "live" : "next"; ol.appendChild(res);
@@ -193,12 +200,17 @@ function setRoster(list) {
     d.className = `chip ${a.status}`;
     d.title = `${a.short} ${a.name}\n` + Object.entries(a.traits).map(([k, v]) => `${k}: ${v}`).join("\n");
     const st = a.status === "winner" ? "♛ WINNER" : a.status === "runner-up" ? "RUNNER-UP" : a.alive ? "ALIVE" : `OUT · ${PHASE_SHORT[a.eliminated_in] || ""}`;
-    d.innerHTML = `<span class="sq" style="background:${a.color}"></span><div><div class="num">${a.short}</div>
+    d.innerHTML = `${faceImg(a, 26, !a.alive && !["winner", "runner-up"].includes(a.status))}<div><div class="num">${a.short}</div>
       <div class="nm">${esc(a.name)}</div><div class="st" style="color:${a.alive ? "var(--green)" : a.status === "winner" ? "var(--gold)" : "var(--dim)"}">${esc(st)}</div></div>
       ${a.connected === undefined ? "" : `<span class="dot ${a.connected ? "" : "off"}" title="${a.connected ? "agent connected" : "agent disconnected"}"></span>`}`;
     el.appendChild(d);
   });
   renderTraits();
+  renderAlliances();
+}
+function faceImg(a, size = 24, dead = false) {
+  if (!a) return "";
+  return `<img class="face" alt="" src="${faceURL(a.icon || "smiley", a.color, size * 2, dead)}">`;
 }
 
 // ------------------------------------------------------------------ feed
@@ -241,14 +253,22 @@ $("jump").onclick = () => { stick = true; scrollFeed(true); };
 
 // ------------------------------------------------------------------ toggles (R / P / T)
 function toggle(cls, btn) { document.body.classList.toggle(cls); $(btn).classList.toggle("on"); scrollFeed(); }
-function toggleTraits() { const o = $("traits"); o.hidden = !o.hidden; $("t-traits").classList.toggle("on", !o.hidden); }
+function toggleTraits() { const o = $("traits"); o.hidden = !o.hidden; $("t-traits").classList.toggle("on", !o.hidden); if (!o.hidden) { $("alliances").hidden = true; $("t-alliances").classList.remove("on"); } }
+function toggleAlliances() {
+  const o = $("alliances"); o.hidden = !o.hidden; $("t-alliances").classList.toggle("on", !o.hidden);
+  if (!o.hidden) { $("traits").hidden = true; $("t-traits").classList.remove("on"); renderAlliances(); }
+}
 $("t-reason").onclick = () => toggle("hide-reason", "t-reason");
 $("t-private").onclick = () => toggle("hide-private", "t-private");
 $("t-traits").onclick = toggleTraits;
 document.querySelector("[data-close]").onclick = toggleTraits;
+$("t-alliances").onclick = toggleAlliances;
+document.querySelector("[data-close-alliances]").onclick = toggleAlliances;
 document.addEventListener("keydown", e => {
-  if (e.target.tagName === "INPUT") return;
+  if (!$("setup-modal").hidden) { if (e.key === "Escape" && S.header.phase !== "setup") closeSetup(); return; }
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
   const k = e.key.toLowerCase();
+  if (k === "a") toggleAlliances();
   if (k === "r") toggle("hide-reason", "t-reason");
   else if (k === "p") toggle("hide-private", "t-private");
   else if (k === "t") toggleTraits();
@@ -259,7 +279,7 @@ const ABBR = { kindness: "KIN", foresight: "FOR", confidence: "CON", leadership:
 function renderTraits() {
   const t = $("traits-table");
   t.innerHTML = `<tr><th></th>${TRAITS.map((k, i) => `<th class="${i >= 5 ? "comm" : ""}" title="${k}">${ABBR[k]}</th>`).join("")}</tr>` +
-    S.rosterList.map(a => `<tr class="${a.alive ? "" : "out"}"><td class="name"><span class="sq" style="display:inline-block;width:12px;height:12px;background:${a.color};border-radius:2px;margin-right:6px"></span>${a.short} ${esc(a.name)}</td>` +
+    S.rosterList.map(a => `<tr class="${a.alive ? "" : "out"}"><td class="name">${faceImg(a, 20)}${a.short} ${esc(a.name)}</td>` +
       TRAITS.map((k, i) => `<td><div class="bar ${i >= 5 ? "comm" : ""}"><i style="width:${a.traits[k] * 10}%"></i></div><span>${a.traits[k]}</span></td>`).join("") + "</tr>").join("");
 }
 
@@ -273,50 +293,6 @@ function frame() {
   try { draw(g, S.view, S.roster); } catch (err) { console.error(err); txt(g, "view error: " + err.message, 20, 30, { color: C.red }); }
   requestAnimationFrame(frame);
 }
-
-// ------------------------------------------------------------------ Pre-Game Setup & Replay Loader
-async function openSetupModal() {
-  $("setup-modal").hidden = false;
-  try {
-    const r = await (await fetch("/api/tournaments")).json();
-    const sel = $("cfg-replay-list");
-    sel.innerHTML = (r.tournaments || []).map(t => `<option value="${esc(t.name)}">${esc(t.name)}${t.finished ? " (completed)" : " (in progress)"}</option>`).join("")
-      || `<option value="">No saved runs found</option>`;
-  } catch (e) {}
-}
-$("t-setup").onclick = openSetupModal;
-$("setup-close").onclick = () => { $("setup-modal").hidden = true; };
-$("tab-new").onclick = () => { $("pane-new").style.display = "grid"; $("pane-replay").style.display = "none"; $("tab-new").style.background = "#249f9c"; $("tab-replay").style.background = "#1e1e2c"; };
-$("tab-replay").onclick = () => { $("pane-new").style.display = "none"; $("pane-replay").style.display = "grid"; $("tab-replay").style.background = "#249f9c"; $("tab-new").style.background = "#1e1e2c"; };
-
-$("btn-start-new").onclick = async () => {
-  await fetch("/api/setup", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      mode: "new",
-      tournament: $("cfg-name").value.trim() || "live_showcase",
-      players: Number($("cfg-players").value) || 8,
-      homeroom_rounds: Number($("cfg-hr-rounds").value) || 5,
-      speed: Number($("cfg-speed").value) || 1,
-      hide_secrets: $("cfg-privacy").value === "private",
-    }),
-  });
-  $("setup-modal").hidden = true;
-};
-
-$("btn-load-replay").onclick = async () => {
-  const name = $("cfg-replay-list").value;
-  if (!name) return;
-  await fetch("/api/setup", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode: "replay", tournament: name }),
-  });
-  $("setup-modal").hidden = true;
-};
-
-fetch("/api/state").then(r => r.json()).then(st => { if (st && st.ready === false) openSetupModal(); }).catch(() => {});
 
 connect();
 requestAnimationFrame(frame);

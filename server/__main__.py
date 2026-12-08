@@ -1,18 +1,21 @@
-"""python -m server --roster agents.json --tournament spartan
+"""python -m server                                   # opens the Pre-Game Setup / character creator in the browser
+   python -m server --roster agents.json --tournament x # skip setup: start straight away with an agents file
 
-Starts the game server (agents + spectators + UI on one port, localhost only)."""
+Starts the game server (agents + spectators + UI on one port, localhost only). The server also starts
+the agent processes (one terminal each) for the players you create."""
 import argparse
 import os
 
 import uvicorn
 
 from .app import create_app
-from .director import Director
+from .director import Director, SetupPlaceholder
 
 
 def main():
     p = argparse.ArgumentParser(description="Agentic Squid Game server")
-    p.add_argument("--roster", default="agents.json", help="agents file (read when a new round starts)")
+    p.add_argument("--roster", default=None,
+                   help="skip the browser setup and start straight away with this agents file (e.g. agents.json)")
     p.add_argument("--tournament", default="spartan",
                    help="tournament name; new rounds go to tournaments/<name>/, <name>-2, <name>-3, ...")
     p.add_argument("--mode", choices=["new", "resume", "replay", "replay-latest"], default="new",
@@ -31,9 +34,19 @@ def main():
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--start-delay", type=float, default=2.0)
     p.add_argument("--intermission", type=float, default=4.0, help="seconds between phases")
-    p.add_argument("--setup", action="store_true", help="wait for browser Pre-Game Setup screen before starting")
+    p.add_argument("--setup", action="store_true", help=argparse.SUPPRESS)   # old flag: setup is now the default
+    # how the server starts agent processes (the setup screen can change brain/thinking per tournament)
+    p.add_argument("--agent-mock", action="store_true", help="default to mock agents (no API calls)")
+    p.add_argument("--agent-model", default=None, help="model for the agents (default claude-haiku-5-5)")
+    p.add_argument("--agent-debug", action="store_true", help="agents write full API transcripts to logs/")
+    p.add_argument("--agent-thinking", action="store_true", help="default to Haiku thinking on")
+    p.add_argument("--no-terminals", action="store_true", help="run agents in the background (logs/agent_*.log)")
+    p.add_argument("--no-spawn", action="store_true", help="don't start agent processes (start them yourself)")
     args = p.parse_args()
-    director = Director(args)
+    if args.roster or args.mode != "new":
+        director = Director(args)              # agents file / resume / replay: start right away
+    else:
+        director = SetupPlaceholder(args)      # wait for the character creator in the browser
     print(f"[server] UI:     http://{args.host}:{args.port}/")
     print(f"[server] Agents: ws://{args.host}:{args.port}/ws/agent")
     app = create_app(director, args)

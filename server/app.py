@@ -1,4 +1,8 @@
-"""FastAPI app: agent WebSocket, spectator WebSocket, Pre-Game Setup API, and the web UI, all on one port."""
+"""FastAPI app: agent WebSocket, spectator WebSocket, Pre-Game Setup API, and the web UI, all on one port.
+
+The server also starts the agent processes: when you press Start in the character creator, one
+process (terminal window) per player is launched with the personality you built.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -10,25 +14,27 @@ from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .director import Director
+from . import roster as roster_mod
+from .director import Director, SetupPlaceholder
+from .spawner import AgentSpawner
+from .traits import COMM_TRAITS, PERSONALITY_TRAITS, TRAIT_NAMES, TRAITS
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+ROOT = os.path.dirname(WEB_DIR)
 
 
 def create_app(director, base_args=None) -> FastAPI:
     app = FastAPI(title="Agentic Squid Game")
-    state = {"director": director, "task": None, "ready": not getattr(base_args, "setup", False)}
+    base_args = base_args or director.args
+    spawner = AgentSpawner(base_args.port, terminals=not getattr(base_args, "no_terminals", False))
+    defaults = {"brain": "mock" if getattr(base_args, "agent_mock", False) else "haiku",
+                "thinking": bool(getattr(base_args, "agent_thinking", False)),
+                "model": getattr(base_args, "agent_model", None) or os.environ.get("SQUID_MODEL") or "claude-haiku-5-5",
+                "has_api_key": bool(os.environ.get("ANTHROPIC_API_KEY"))}
+    state = {"director": director, "task": None, "brain": defaults["brain"], "thinking": defaults["thinking"]}
 
-    async def _launch_director(d):
-        if state["task"] and not state["task"].done():
-            state["task"].cancel()
-            try:
-                await state["task"]
-            except asyncio.CancelledError:
-                pass
-        state["director"] = d
-        state["ready"] = True
-
+    # ------------------------------------------------------------------ running a director
+    def start(d):
         async def guarded():
             try:
                 await d.run()
@@ -37,30 +43,53 @@ def create_app(director, base_args=None) -> FastAPI:
             except SystemExit as e:
                 print(f"[director] stopped: {e}")
                 d.ui.event("system", f"Tournament stopped: {e}", color="#eb3c3c")
-                d.ui.event("system", f"Tournament stopped: {e}", color="#eb3c3c")
             except Exception as e:
                 import traceback
                 traceback.print_exc()
                 d.ui.event("system", f"ENGINE ERROR: {e}", color="#eb3c3c")
-
+        state["director"] = d
         state["task"] = asyncio.create_task(guarded())
 
+    async def stop_current(stop_agents: bool):
+        """Stop the running tournament (if any) and, if asked, the agent processes it was using."""
+        task = state["task"]
+        if task and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+        if stop_agents:
+            old = state["director"]
+            try:
+                await asyncio.wait_for(old.hub.broadcast({"type": "shutdown"}), 2)
+            except Exception:
+                pass
+            await asyncio.to_thread(spawner.stop_all)
+
+    def spawn_for(d, profiles):
+        if getattr(base_args, "no_spawn", False):
+            print("[server] --no-spawn: start the agent processes yourself.")
+            return
+        spawner.spawn(profiles, d.tdir, mock=state["brain"] == "mock", model=getattr(base_args, "agent_model", None),
+                      debug=getattr(base_args, "agent_debug", False), thinking=state["thinking"])
+
+    # ------------------------------------------------------------------ lifecycle
     @app.on_event("startup")
     async def _start():
         loop = asyncio.get_running_loop()
 
         def notify_shutdown():          # called from the Ctrl+C handler: tell agents to close their windows
             print("[server] Shutting down: telling agents to close.")
-            asyncio.run_coroutine_threadsafe(
-                state["director"].hub.broadcast({"type": "shutdown"}), loop) if loop.is_running() else None
+            if loop.is_running():
+                asyncio.run_coroutine_threadsafe(state["director"].hub.broadcast({"type": "shutdown"}), loop)
         app.state.notify_shutdown = notify_shutdown
-        if state["ready"]:
-            await _launch_director(director)
-        else:
-            director.ui.set_header(phase="lobby", title="PRE-GAME SETUP",
-                                   banner="Configure match settings in the browser",
-                                   sub="Choose New Run or Load Previous Replay")
-
+        d = state["director"]
+        start(d)
+        if isinstance(d, SetupPlaceholder):
+            print("[server] Pre-Game Setup: create your players in the browser, then press Start.")
+        elif d.mode != "replay" and not d.finished:
+            await asyncio.to_thread(spawn_for, d, d.profiles)   # agents file / resume: start agents now
 
     @app.on_event("shutdown")
     async def _stop():
@@ -68,7 +97,9 @@ def create_app(director, base_args=None) -> FastAPI:
             await asyncio.wait_for(state["director"].hub.broadcast({"type": "shutdown"}), 2)
         except Exception:
             pass
+        await asyncio.to_thread(spawner.stop_all)
 
+    # ------------------------------------------------------------------ sockets
     @app.websocket("/ws/agent")
     async def agent_ws(ws: WebSocket):
         await state["director"].hub.handle(ws)
@@ -77,20 +108,32 @@ def create_app(director, base_args=None) -> FastAPI:
     async def watch_ws(ws: WebSocket):
         await state["director"].ui.handle(ws)
 
+    # ------------------------------------------------------------------ API
     @app.get("/api/state")
     async def api_state():
         d = state["director"]
         return JSONResponse({
-            "ready": state["ready"],
-            "tournament": getattr(d, "name", d.args.tournament),
-            "mode": getattr(d, "mode", "new"),
-            "finished": getattr(d, "finished", False),
-            "header": d.ui.header,
-            "view": d.ui.view,
-            "roster": d.ui.roster,
-            "phases": d.ui.phases,
-            "connected": d.hub.connected(),
+            "ready": not isinstance(d, SetupPlaceholder),
+            "tournament": d.name, "mode": d.mode, "finished": d.finished,
+            "header": d.ui.header, "view": d.ui.view, "roster": d.ui.roster, "phases": d.ui.phases,
+            "connected": d.hub.connected(), "defaults": {**defaults, "brain": state["brain"], "thinking": state["thinking"]},
         })
+
+    @app.get("/api/traits")
+    async def api_traits():
+        """The exact behaviour text each trait value gives an agent (low 0-3 / medium 4-6 / high 7-10)."""
+        return JSONResponse({"order": TRAIT_NAMES, "personality": PERSONALITY_TRAITS, "communication": COMM_TRAITS,
+                             "text": {t: list(lines) for t, lines in TRAITS.items()},
+                             "icons": roster_mod.ICONS, "colors": roster_mod.COLORS, "max_agents": roster_mod.MAX_AGENTS})
+
+    @app.get("/api/presets")
+    async def api_presets():
+        """The example cast from agents.json, for the 'Load example cast' button."""
+        path = os.path.join(ROOT, "agents.json")
+        try:
+            return JSONResponse({"agents": roster_mod.parse_agents_file(path)})
+        except (OSError, SystemExit, ValueError) as e:
+            return JSONResponse({"agents": [], "error": str(e)})
 
     @app.get("/api/tournaments")
     async def api_tournaments():
@@ -101,69 +144,75 @@ def create_app(director, base_args=None) -> FastAPI:
                 p = os.path.join(tdir, name)
                 if not os.path.isdir(p):
                     continue
-                st_path = os.path.join(p, "state.json")
                 finished, winner = False, None
-                if os.path.exists(st_path):
-                    try:
-                        with open(st_path, encoding="utf-8") as f:
-                            st = json.load(f)
-                        finished = st.get("next_phase", 0) >= 5
-                        winner = st.get("winner")
-                    except Exception:
-                        pass
+                try:
+                    with open(os.path.join(p, "state.json"), encoding="utf-8") as f:
+                        st = json.load(f)
+                    finished, winner = st.get("next_phase", 0) >= 5, st.get("winner")
+                except Exception:
+                    pass
                 items.append({"name": name, "finished": finished, "winner": winner})
         return JSONResponse({"tournaments": items})
 
     @app.post("/api/setup")
     async def api_setup(req: Request):
+        """Start a new tournament with the players built in the browser, or load a saved replay."""
         body = await req.json()
         mode = body.get("mode", "new")
-        new_args = copy.copy(base_args) if base_args else copy.copy(state["director"].args)
-        new_args.setup = False
+        old = state["director"]
+        a = copy.copy(base_args)
+        a.roster, a.players, a.setup = None, None, False
+
         if mode == "replay":
-            new_args.tournament = str(body.get("tournament") or new_args.tournament).strip()
-            if hasattr(new_args, "mode"):
-                new_args.mode = "replay"
-        else:
-            new_args.tournament = str(body.get("tournament") or "showcase_run").strip()
-            if hasattr(new_args, "mode"):
-                new_args.mode = "new"
-            new_args.players = max(4, min(12, int(body.get("players", 8))))
-            new_args.homeroom_rounds = max(2, min(6, int(body.get("homeroom_rounds", 5))))
-            new_args.speed = float(body.get("speed", 1.0))
-            new_args.hide_secrets = bool(body.get("hide_secrets", True))
-            if not getattr(new_args, "roster", None):
-                new_args.roster = "agents.json"
-        old_clients = set(state["director"].ui.clients)
-        new_dir = Director(new_args)
-        new_dir.ui.clients = old_clients
-        await _launch_director(new_dir)
-        for c in list(old_clients):
+            name = str(body.get("tournament") or "").strip()
+            if not name:
+                return JSONResponse({"error": "Pick a saved tournament."}, status_code=400)
+            a.tournament, a.mode = name, "replay"
+            await stop_current(stop_agents=True)
             try:
-                await c.send({
-                    "type": "snapshot",
-                    "header": new_dir.ui.header,
-                    "view": new_dir.ui.view,
-                    "roster": new_dir.ui.roster,
-                    "phases": new_dir.ui.phases,
-                    "feed": new_dir.ui.feed[-new_dir.ui.feed_keep:],
-                    "frames": new_dir.ui.frames,
-                })
-            except Exception:
-                pass
-        return JSONResponse({"ok": True, "mode": mode, "tournament": getattr(new_dir, "name", new_args.tournament), "roster": new_dir.ui.roster})
+                nd = Director(a, ui=old.ui)
+            except SystemExit as e:
+                return JSONResponse({"error": str(e)}, status_code=400)
+            start(nd)
+            return JSONResponse({"ok": True, "mode": "replay", "tournament": nd.name})
+
+        # ---- new tournament from the character creator
+        try:
+            profiles = roster_mod.profiles_from_setup(body.get("agents"))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        brain = "mock" if body.get("brain") == "mock" else "haiku"
+        if brain == "haiku" and not os.environ.get("ANTHROPIC_API_KEY"):
+            return JSONResponse({"error": "ANTHROPIC_API_KEY is not set where the server runs. Set it and restart the "
+                                          "server, or choose Mock agents (free test)."}, status_code=400)
+        if not isinstance(old, SetupPlaceholder) and not old.finished and old.mode != "replay":
+            if not body.get("force"):
+                return JSONResponse({"error": "A tournament is still running. Starting a new one stops it.",
+                                     "confirm": True}, status_code=409)
+        state["brain"], state["thinking"] = brain, bool(body.get("thinking"))
+        a.mode = "new"
+        a.tournament = "".join(c for c in str(body.get("tournament") or "showcase") if c.isalnum() or c in "-_")[:40] or "showcase"
+        a.homeroom_rounds = max(2, min(6, int(body.get("homeroom_rounds", a.homeroom_rounds))))
+        a.speed = max(0.25, min(8.0, float(body.get("speed", a.speed))))
+        a.hide_secrets = bool(body.get("hide_secrets", a.hide_secrets))
+        await stop_current(stop_agents=True)                    # old cast closes its windows
+        nd = Director(a, ui=old.ui, profiles=profiles)
+        start(nd)
+        await asyncio.to_thread(spawn_for, nd, nd.profiles)     # one terminal per player you built
+        return JSONResponse({"ok": True, "mode": "new", "tournament": nd.name, "players": len(profiles),
+                             "brain": brain})
 
     @app.post("/api/new")
     async def new_round():
-        """Start another tournament with the same agents (only after the current one has finished)."""
+        """Another tournament with the SAME agents (only after the current one has finished)."""
         d = state["director"]
-        if getattr(d, "mode", "new") == "replay":
-            return JSONResponse({"error": "This server is in replay mode. Start a new game with launch.py."}, status_code=409)
-        if not getattr(d, "finished", False):
+        if isinstance(d, SetupPlaceholder) or d.mode == "replay":
+            return JSONResponse({"error": "Nothing to repeat here. Use ⚙ Setup to start a tournament."}, status_code=409)
+        if not d.finished:
             return JSONResponse({"error": "The current tournament is still running."}, status_code=409)
         nd = d.new_round()
         await nd.hub.broadcast({"type": "phase", "slug": "lobby", "title": f"NEW ROUND: {nd.name}"})
-        await _launch_director(nd)
+        start(nd)
         return JSONResponse({"tournament": nd.name})
 
     @app.get("/")
